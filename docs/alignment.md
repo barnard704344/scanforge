@@ -111,8 +111,9 @@ when ready; source recordings and compatible calibration must still be available
 
 After alignment, use the [Cleanup tab](saved-workspace.md#cleanup) for lasso deletion
 and crop/base cleanup on an editable copy. Align and optimise before applying
-world-space lasso cleanup. Automatic surface refinement, brush tools and automatic
-island/mesh repair are not implemented yet.
+world-space deletion rules. Local surface refinement, brush/primitive selections,
+local smoothing and previewed island removal are available; see
+[local cleanup](local-cleanup.md). Automatic general mesh repair remains future work.
 
 Validation includes synthetic sessions and an initial real head-scan trial on
 23 November 2026. Controlled offsets on separate point subsets of a real fused

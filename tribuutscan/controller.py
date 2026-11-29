@@ -216,7 +216,7 @@ LIVE_DEPTH, COVERAGE = "Live depth", "Coverage"
 
 
 scan_view = {"active": False, "return_guide": False, "preview": LIVE_DEPTH, "mask": None, "t": 0.0,
-             "keep_base": False, "lost": False, "model": None}  # model: (codes, depth raw)
+             "keep_base": False, "lost": False, "model": None, "density": None}  # model: (coverage codes, optional raw depth)
 
 
 HOLD_S = {"still": 0.5, "moving": 0.15, "no imu": 0.3}
@@ -454,14 +454,16 @@ def aim_once(cap, buf, history, rng_seed=0):
     p, z = pix[keep], xyz[keep, 2]
     cells = ((p[:, 0].max() - p[:, 0].min()) // 4 + 1) * ((p[:, 1].max() - p[:, 1].min()) // 4 + 1)
     history.append(len(p) / cells)
+    mid = xyz[keep].mean(0)
+    j = int(np.argmin(np.linalg.norm(xyz[keep] - mid, axis=1)))
+    start_at = (float(p[j, 0]), float(p[j, 1]))
     if at is not None:  # hand the scan a pixel on the piece (its middle point), and follow it from here
-        mid = xyz[keep].mean(0)
         aim_view["follow"] = mid
-        j = int(np.argmin(np.linalg.norm(xyz[keep] - mid, axis=1)))
-        at = (float(p[j, 0]), float(p[j, 1]))
+        at = start_at
     colour = np.stack(calib.CAMERA.colour_px(p[:, 0], p[:, 1], z), -1)
     piece = {"pix": p, "colour": colour, "z": float(np.median(z)), "at": at, "plane": plane is not None,
-             "coverage": float(np.mean(history)), "points": int(len(p)), "mode": mode}
+             "coverage": float(np.mean(history)), "points": int(len(p)), "mode": mode, "start_at": start_at,
+             "z_bounds": np.percentile(z, [10, 90]).tolist()}
     aim_view.update(piece=piece, all=(xyz, pix), t=time.monotonic())
     return piece
 
@@ -494,6 +496,12 @@ def aim_hint(piece, ir_stats, imu_state, markers_on):
         worst = colour if rank[colour] > rank[worst] else worst
 
     c = piece["coverage"]
+    bounds = piece.get("z_bounds")
+    if bounds is not None:
+        if bounds[1] >= calib.CAMERA.window_mm[1] - 8:
+            add("object reaches far range limit: parts may be missing; move closer", EDGE)
+        elif bounds[0] <= calib.CAMERA.window_mm[0] + 8:
+            add("object reaches near range limit: parts may be missing; move back", EDGE)
     add(f"depth {c:.0%}" + (": little, try another angle" if c < 0.15 else ""),
         BAD if c < 0.15 else EDGE if c < 0.4 else GOOD)
     clipped = (ir_stats or {}).get("clipped")
@@ -568,6 +576,35 @@ def paint_model(rgb, codes):
     rgb[pattern] //= 2
 
 
+def paint_scan_points(rgb, codes, density=None):
+    """Draw every captured coverage sample once; never invent sensor-only geometry."""
+    rgb[:] = (7, 14, 23)
+    y, x = np.nonzero(codes >= 2)
+    lab = codes[y, x]
+    done = lab >= 128
+    facing = np.where(done, (lab.astype(float) - 128) / 127, (lab.astype(float) - 2) / 125)
+    brightness = np.where(done, 190 + 55 * facing, 115 + 55 * facing)
+    rows = np.minimum(((y + .5) * rgb.shape[0] / codes.shape[0]).astype(int), rgb.shape[0] - 1)
+    cols = np.minimum(((x + .5) * rgb.shape[1] / codes.shape[1]).astype(int), rgb.shape[1] - 1)
+    if density is None:
+        rgb[rows, cols] = np.clip(brightness[:, None], 0, 255).astype(np.uint8)
+    else:
+        strength = np.asarray(density)[y, x].astype(float) / 255.
+        yellow, blue, green = np.array([250., 205., 75.]), np.array([80., 170., 250.]), np.array([85., 225., 150.])
+        first = np.minimum(strength * 2, 1.)[:, None]
+        second = np.maximum(strength * 2 - 1, 0.)[:, None]
+        colour = np.where((strength <= .5)[:, None], yellow * (1-first) + blue * first,
+                          blue * (1-second) + green * second)
+        rgb[rows, cols] = np.clip(colour * (.75 + .25 * facing[:, None]), 0, 255).astype(np.uint8)
+
+
+def scan_points_image(codes, density=None):
+    """Native coverage samples at 2× canvas size: 1280×800 for the scanner's 640×400 map."""
+    rgb = np.empty((codes.shape[0] * 2, codes.shape[1] * 2, 3), np.uint8)
+    paint_scan_points(rgb, codes, density)
+    return rgb
+
+
 def mark_centre(rgb, arm=10, gap=4, at=None):
     """A white cross (2 px lines, open in the middle) at the centre of a preview, or at preview pixel `at`."""
     h, w = rgb.shape[:2]
@@ -616,6 +653,11 @@ def distance_reading(piece, stats, mode, estimated, now):
     i = 0 if cm < near else 2 if cm > far else 1
     estimate = " (estimate)" if estimated else ""
     advice = ("Move back", "Hold this distance", "Move closer")[i]
+    bounds = piece.get('z_bounds') if piece is not None and piece.get('mode') == mode else None
+    if bounds is not None and bounds[1] >= calib.CAMERA.window_mm[1] - 8:
+        i, advice = 2, 'Object reaches far range limit · Parts may be missing · Move closer'
+    elif bounds is not None and bounds[0] <= calib.CAMERA.window_mm[0] + 8:
+        i, advice = 0, 'Object reaches near range limit · Parts may be missing · Move back'
     return dict(result, zone=i, text=f"{source}: ~{cm:.1f} cm{estimate} · {advice} · {target}")
 
 
@@ -870,7 +912,7 @@ class Controller:
         elif self.scan_state == "pausing":
             now.append("pausing: finishing frames already accepted")
         elif self.scan_state == "paused":
-            now.append("scan paused: rotate the Live 3D model, then Resume or Stop & Save")
+            now.append("scan paused: rotate coverage, then Resume or Stop & Save")
         elif self.scan_state == "resuming":
             now.append("resuming the same scan")
         elif self.scan_state == "cancelling":
@@ -1365,10 +1407,27 @@ class Controller:
             return
         if live["proc"] is None:
             self.start_worker()  # (during the countdown it has the time to start)
-        if self.countdown.get():
-            self.scan_state, self.count = "counting", {"until": time.monotonic() + COUNTDOWN_S, "from": continue_from}
+        if not continue_from:
+            self.prepare_scan()
+        if self.countdown.get() or not continue_from:
+            delay = COUNTDOWN_S if self.countdown.get() else 0
+            self.scan_state, self.count = "counting", {"until": time.monotonic() + delay, "from": continue_from}
             return
         self.begin_scan(continue_from)
+
+    def prepare_scan(self):
+        """Keep the feeder idle until imports, shader compilation and GPU warm-up finish."""
+        live = self.live
+        token = time.monotonic_ns()
+        live.update(preparation=token, prepared=False)
+        piece = fresh_aim()
+        centre = [0., 0., float(np.mean(calib.CAMERA.window_mm))]
+        if piece is not None:
+            at = piece.get('start_at', piece.get('at'))
+            if at is not None:
+                centre = calib.CAMERA.backproject(*at, piece['z']).tolist()
+        live['commands'].put(('prepare', token, self.preset.get(), calib.CAMERA.mode,
+                              self.scene_mode.get(), self.remove_base.get(), centre))
 
     def cancel_scan(self):
         """Abandon just the active take and wait for worker cleanup before enabling a fresh scan."""
@@ -1408,6 +1467,10 @@ class Controller:
 
     def cancel_countdown(self):
         if self.scan_state == "counting":
+            live = getattr(self, 'live', {})
+            if live.get('preparation') is not None:
+                live['commands'].put(('unprepare', live.pop('preparation')))
+                live['prepared'] = False
             self.scan_state, self.count = "idle", None
             self.log("start cancelled")
 
@@ -1415,6 +1478,9 @@ class Controller:
         """While counting: the time left in the bar under the depth preview; the scan starts at 0."""
         left = self.count["until"] - time.monotonic()
         if left <= 0:
+            live = getattr(self, 'live', {})
+            if live.get('preparation') is not None and not live.get('prepared'):
+                return 'Preparing tracking · Hold the object in view…', EDGE
             continue_from = self.count["from"]
             self.scan_state, self.count = "idle", None
             self.begin_scan(continue_from)
@@ -1422,11 +1488,18 @@ class Controller:
         return f"Starting in {math.ceil(left)} ...  (Esc cancels)", GOOD
 
     def aim_for_start(self):
-        """The depth pixel a scan starting now takes its first piece at: the picked piece's (fresh), else None."""
+        """Start on the fresh outlined component, including when automatically selected."""
         piece = fresh_aim()
-        return None if piece is None or piece["at"] is None else [round(piece["at"][0], 1), round(piece["at"][1], 1)]
+        at = None if piece is None else piece.get("start_at", piece["at"])
+        return None if at is None else [round(at[0], 1), round(at[1], 1)]
 
     def begin_scan(self, continue_from=None):
+        if not continue_from and aim_view["pick"] is not None and fresh_aim() is None:
+            self.log("cannot start: the picked object has no fresh depth; aim at it again or clear the pick")
+            return
+        if not continue_from and fresh_aim() is None:
+            self.log("cannot start: no object has a fresh depth outline; bring it into view or select it in Depth")
+            return
         if continue_from:
             try:
                 session = json.loads((Path(continue_from) / "session.json").read_text())
@@ -1445,7 +1518,9 @@ class Controller:
             self.start_worker()
         aim = None if continue_from else self.aim_for_start()
         scene_mode = getattr(self, "scene_mode", Setting("still")).get()
-        capture = {"ir": self.ir_settings(), "scene_mode": scene_mode, **({"aim": aim} if aim else {})}
+        capture = {"ir": self.ir_settings(), "scene_mode": scene_mode,
+                   "automatic_aim": aim_view["pick"] is None,
+                   **({"aim": aim} if aim else {})}
         out = fr.capture_dir(fr.CAPTURES, "-scan", live=True)
         live["name"], live["last"], live["merging"] = out.name, None, ""
         live["progress"] = livescan.ScanProgress()
@@ -1454,16 +1529,17 @@ class Controller:
         if hasattr(self, "model_pane"):
             self.model_pane.reset()
         scan_view.update(active=True, return_guide=False, keep_base=not self.remove_base.get(),
-                         mask=None, t=0.0, lost=False, model=None)
+                         mask=None, t=0.0, lost=False, model=None, density=None)
         live["feeder"].new_scan()
         self.ticks.clear()
         live["commands"].put(("start", self.preset.get(), out, self.keep_raw.get(), continue_from, calib.CAMERA.mode,
-                              self.remove_base.get(), {"capture": capture, "scene_mode": scene_mode}))
+                              self.remove_base.get(), {"capture": capture, "scene_mode": scene_mode,
+                                                       "preparation": None if continue_from else live.get('preparation')}))
         self.scan_state = "scanning"  # (after "start": the feeder sends frames from now on)
         self.lighter(True)
         self.log(f"scan started: {out.name} ({self.preset.get()}, point distance {cloud.PRESETS_MM[self.preset.get()]} mm)"
                  + (f", continuing {continue_from.name}" if continue_from else "")
-                 + (f", on the picked object (depth pixel {aim[0]:.0f}, {aim[1]:.0f})" if aim else ""))
+                 + (f", on the outlined object (depth pixel {aim[0]:.0f}, {aim[1]:.0f})" if aim else ""))
 
     def aim_click(self, name, x, y):
         """A click on the depth or colour preview picks the piece there: for the aim while idle or counting down, and
@@ -1484,10 +1560,17 @@ class Controller:
             if frame is None:
                 return
             xyz, pix = frame
+            if not len(xyz):
+                return
             cx, cy = calib.CAMERA.colour_px(pix[:, 0], pix[:, 1], xyz[:, 2])
-            i = int(np.argmin(np.hypot(cx - x * fr.W / SIDE_W, cy - y * fr.H / (SIDE_W * fr.H // fr.W))))
+            distance = np.hypot(cx - x * fr.W / SIDE_W, cy - y * fr.H / (SIDE_W * fr.H // fr.W))
+            i = int(np.argmin(distance))
+            if distance[i] > 24:
+                self.message = "No depth at that colour pixel: pick a visible surface in Depth. Previous aim kept."
+                return
             pick = (float(pix[i, 0]), float(pix[i, 1]))
         aim_view.update(pick=pick, follow=None)
+        aim_view.update(piece=None)  # the old outline cannot validate a new pick
         self.message = "aim: picked the object there (right-click or Esc: back to the centre)"
 
     def aim_clear(self):
@@ -1532,6 +1615,12 @@ class Controller:
                 break
             if kind == "ready":
                 live["url"] = rest[0]
+            elif kind == 'prepared' and live.get('preparation') == rest[0]:
+                live['prepared'] = True
+            elif kind == 'prepare_failed' and live.get('preparation') == rest[0]:
+                live.update(preparation=None, prepared=False)
+                self.scan_state, self.count = 'idle', None
+                self.log(f'Cannot prepare tracking: {rest[1]}')
             elif kind == "coverage_frame":
                 model = getattr(self, "model_pane", None)
                 if model is not None:
@@ -1577,7 +1666,7 @@ class Controller:
                 self.scan_state = "paused"
                 self.lighter(False)
                 scan_view.update(mask=None, lost=False, model=None)
-                self.log("scan paused; drag the Live 3D model to inspect it here")
+                self.log("scan paused; drag coverage to inspect it here")
             elif kind == "resumed" and self.scan_state == "resuming":
                 live["done"].clear()
                 self.ticks.clear()
@@ -1601,7 +1690,8 @@ class Controller:
                     live["last"] = (merged, frames, points, tracking)
                     scan_view.update(mask=view, t=time.monotonic(), lost=not tracking,
                                      coverage_supported=cue.get("coverage_supported"),
-                                     model=None if model is None or raw is None else (model, raw))
+                                     density=rest[8] if len(rest) > 8 else None,
+                                     model=None if model is None else (model, raw))
             elif kind == "saved":
                 path, points = rest
                 self.log(f"scan saved: {points:,} points -> {Path(path).parent.name}/cloud.ply; optimising ...")

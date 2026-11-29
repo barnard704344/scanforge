@@ -199,6 +199,7 @@ def _run(name, tracker, preset, live_markers, optimise_after, mesh=False):
     found = cached_markers(base, directory)
     scanner = make_scanner(tracker, preset, DATASETS[name][2], cl.recording_aim(directory),
                            cl.recording_picks(directory), cl.recording_piece_starts(directory))
+    scanner.auto_marker_aim = cl.recording_automatic_aim(directory)
     sightings, elapsed, n = [], 0.0, 0
     for i, frame in enumerate(fr.read_recording(directory)):
         if i in gap:

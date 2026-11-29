@@ -66,6 +66,19 @@ def test_the_gpu_solve_finds_a_known_motion():
         t.close()
 
 
+def test_sparse_tracking_grid_keeps_known_motion_accuracy():
+    from unittest.mock import patch
+    gputrack = tracker_or_none()
+    if gputrack is None:
+        return
+    original = gputrack.Tracker.__init__
+    def start(self, *args, **kwargs):
+        original(self, *args, **kwargs)
+        self.track_step = 2
+    with patch.object(gputrack.Tracker, '__init__', start):
+        test_the_gpu_solve_finds_a_known_motion()
+
+
 def test_keyframe_points_are_one_per_cell():
     gputrack = tracker_or_none()
     if gputrack is None:
@@ -103,12 +116,42 @@ def test_the_ghost_shows_the_whole_model_at_the_last_good_pose():
         t.source(frame, every, 2)  # the whole view: the preview's ray cast covers it all
         t.solve(first, centre_mm=(0, 0, 255), radius_mm=60)
         full = t.preview(None, 1.0)
+        # Observation strength must rise with repeated fusion, irrespective of facing.
+        weak = t.observation_preview(None, 4.)
+        both = t.engine.preview(t.ref, min_weight=4., step=2, observations='both')
+        assert np.array_equal(both[0], t.preview(None, 4.)), kind
+        assert np.array_equal(both[1], weak), kind
+        assert np.array_equal(weak > 0, full >= 2), kind
+        for _ in range(3):
+            t.fuse(frame, None, first)
+        strong = t.observation_preview(None, 4.)
+        assert np.all(strong[weak > 0] >= weak[weak > 0]), kind
+        assert np.mean(strong[weak > 0]) > np.mean(weak[weak > 0]), kind
+        t.reset((0, 0, 260))
+        t.fuse(frame, None, first)
+        t.source(frame, every, 2)
+        t.solve(first, centre_mm=(0, 0, 255), radius_mm=60)
+        full_vertices, full_normals = t.engine.model_maps()
         t.source(frame, patch, 2, near_mm=240.0)  # a small piece: the ray cast only around it
         t.solve(first, centre_mm=(0, 0, 255), radius_mm=60)
         clipped = t.preview(None, 1.0)
         ghost = t.ghost(first, None, 1.0)
         assert (full >= 2).sum() > 3 * (clipped >= 2).sum(), kind
-        assert np.array_equal(ghost >= 2, full >= 2), kind  # the model where it was, the whole of it
+        sparse_vertices, sparse_normals = t.engine.model_maps()
+        hits = sparse_vertices[..., 3] > 0
+        assert np.allclose(sparse_vertices[hits], full_vertices[hits], atol=1e-5), kind
+        assert np.allclose(sparse_normals[hits], full_normals[hits], atol=1e-5), kind
+        assert np.array_equal(ghost >= 2, full >= 2), kind
+        # Coverage's sparse maps must not change the next full-resolution tracking map.
+        t.engine.raycast(gpu.pose_mm(first))
+        restored_vertices, restored_normals = t.engine.model_maps()
+        assert np.allclose(restored_vertices, full_vertices, atol=1e-5), kind
+        assert np.allclose(restored_normals, full_normals, atol=1e-5), kind
+        # A base hit in the first subpixel must not hide an object hit later in the cell.
+        plane = (np.array([1., 0., 0.]), -0.15)
+        expected_cut = t.engine.preview(gpu.pose_mm(first), (*plane[0], plane[1]), 1., 2)
+        cut = t.ghost(first, plane, 1.)
+        assert np.array_equal(cut >= 2, expected_cut >= 2), kind
         t.close()
 
 

@@ -111,6 +111,20 @@ class RawCopy:
                 self.error = e
 
 
+def markers_beside(yuyv):
+    """The colour image's marker detections (markers.detect_fast: full-resolution pixels) for frame["markers2d"],
+    found here beside tracking rather than inside it (~10 ms a frame on the tracking thread), or None (then the
+    tracker looks itself)."""
+    if yuyv is None:
+        return None
+    try:
+        from . import markers
+        from .features import luma_of
+        return markers.detect_fast(luma_of({"yuyv": yuyv, "shape": (fr.H, fr.W)}), None, yuyv=yuyv)
+    except Exception:
+        return None
+
+
 class Reader(threading.Thread):
     """Takes the viewer's commands off its queue beside tracking, in the order they came, frames as
     (*command, every-4th-pixel depth, cleared rows): depth.decode_strided, with the garbled-row check.
@@ -127,8 +141,8 @@ class Reader(threading.Thread):
             cmd = self.commands.get()
             if cmd[0] == "frame":
                 t = time.perf_counter()
-                _, _, _, depth_buf, bytesperline, _ = cmd
-                cmd = (*cmd, *decode_strided(depth_buf, fr.W, fr.H, bytesperline))
+                _, yuyv, _, depth_buf, bytesperline, _ = cmd
+                cmd = (*cmd, *decode_strided(depth_buf, fr.W, fr.H, bytesperline), markers_beside(yuyv))
                 self.decode_s += time.perf_counter() - t
             self.out.put(cmd)
             if cmd[0] == "quit":
@@ -226,6 +240,14 @@ class ScanProgress:
                         "Taking views; point count steady" if recent(self.last_merge) else "No recent views added")
             hint = ("Show a defined edge or markers while keeping overlap." if self.cue.get("flat") else
                     "Move slowly towards a new angle and keep part of the scanned surface in view.")
+        marker_depth = self.cue.get('marker_depth', {})
+        if self.last_frame is not None and recent(self.last_frame):
+            if not self.tracking and marker_depth.get('checked') and marker_depth.get('detected', 0) >= 3 \
+                    and marker_depth.get('located', 0) < 3:
+                hint = (f"Marker depth: {marker_depth.get('located', 0)} of {marker_depth['detected']} usable. "
+                        "Keep at least three well-spaced markers on surfaces with clear depth in view. " + hint)
+            if self.cue.get('depth_warning'):
+                hint = self.cue['depth_warning'] + ' ' + hint
         unjoined = f"Piece {self.piece} is not joined to earlier pieces yet." if self.piece > 1 else ""
         return dict(capture=capture, tracking=tracking, geometry=geometry, hint=hint,
                     recovered=bool(self.tracking and recent(self.recovered)),
@@ -409,7 +431,7 @@ class LiveSource:
             # Even if the selected model is unchanged, incoming/lost frames and their status are new.
             stats = {k: s.stats[k] for k in ("frames", "merged", "lost", "relocked", "tracking")}
             stats["tracking"] = bool(stats["tracking"] and getattr(s, "unconfirmed", None) is None)
-            stats.update({k: s.stats.get(k, 0) for k in ("recovery_candidates", "recovery_confirmed", "recovery_rejected", "recovery_searches")})
+            stats.update({k: s.stats.get(k, 0) for k in ("recovery_candidates", "recovery_confirmed", "recovery_rejected", "recovery_searches", "marker_refinds")})
             session = dict(stats, scene_mode=getattr(getattr(s, "scene", None), "mode", "still"), preset=s.preset, point_distance_mm=s.cloud.point_mm, raw_points=s.cloud.raw_points,
                            pieces=active if live else len(s.pieces), cue=dict(s.cue), crop=s.crop)
             if self.phase == "done":  # Crop axes are for a finished scan; don't recalculate on every poll.
@@ -433,7 +455,7 @@ class LiveSource:
 
     def coverage_image(self, yaw=0.0, pitch=0.0, zoom=1.0):
         """Turn the paused coverage camera; retain the volume's classifications."""
-        from .controller import DEPTH_W, fit, paint_model
+        from .controller import scan_points_image
         from .image import write_png
         with self.busy, self.lock:
             if self.phase != 'paused' or self.scanner is None:
@@ -456,7 +478,13 @@ class LiveSource:
             pose[:3, 3] = centre + world @ (base[:3, 3] - centre) / zoom
             previous_ref = tracker.ref
             try:
-                codes = tracker.ghost(pose, scanner.gpu_base(), scanner.preview_weight())
+                combined = getattr(tracker, 'coverage', None)
+                if combined is not None:
+                    codes, density = combined(pose, scanner.gpu_base(), scanner.preview_weight())
+                else:
+                    codes = tracker.ghost(pose, scanner.gpu_base(), scanner.preview_weight())
+                    reader = getattr(tracker, 'observation_preview', None)
+                    density = reader(scanner.gpu_base(), scanner.preview_weight()) if reader else None
             finally:
                 tracker.ref = previous_ref
             if codes is None:
@@ -465,8 +493,7 @@ class LiveSource:
             if yaw != 0 or pitch != 0 or zoom != 1:
                 # Code 1 belongs to the unrotated sensor frame, rather than the volume.
                 codes[codes == 1] = 0
-            rgb = fit(np.zeros((*codes.shape, 3), np.uint8), DEPTH_W)
-            paint_model(rgb, codes)
+            rgb = scan_points_image(codes, density)
             output = io.BytesIO()
             write_png(output, rgb)
             return output.getvalue()
@@ -521,6 +548,7 @@ def run(commands, replies, port=view3d.PORT, auth_token=None):
         server = None
     replies.put(("ready", f"http://127.0.0.1:{port or server.server_address[1]}/" if server else None))
     out_dir, keep_raw, recorder, capture = None, False, None, {}
+    prepared = None
     parent = multiprocessing.parent_process()
     timing = {"wait": 0.0, "raw": 0.0, "feed": 0.0, "frames": 0}  # per scan, logged at Stop
     reader = Reader(commands)
@@ -543,7 +571,32 @@ def run(commands, replies, port=view3d.PORT, auth_token=None):
                 continue
         kind = cmd[0]
         timing["wait"] += time.perf_counter() - t_wait
-        if kind == "start":
+        if kind == 'prepare':
+            _, token, preset, depth_mode, scene_mode, remove_base, centre = cmd
+            if source.phase in ('scanning', 'paused'):
+                replies.put(('prepare_failed', token, 'Finish the current take first'))
+                continue
+            if prepared is not None:
+                prepared['scanner'].discard()
+                prepared = None
+            candidate = None
+            try:
+                calib.use_mode(depth_mode)
+                candidate = cl.Scanner(preset, mode=scene_mode, remove_base=remove_base, track_with='gpu',
+                                       live_view=True, merge_process=True,
+                                       log=lambda m: replies.put(('log', m)))
+                candidate.prepare_gpu(centre, (fr.W, fr.H))
+                prepared = dict(token=token, key=(preset, depth_mode, scene_mode, remove_base), scanner=candidate)
+                replies.put(('prepared', token))
+            except Exception as e:
+                if candidate is not None:
+                    candidate.discard()
+                replies.put(('prepare_failed', token, str(e)))
+        elif kind == 'unprepare':
+            if prepared is not None and prepared['token'] == cmd[1]:
+                prepared['scanner'].discard()
+                prepared = None
+        elif kind == "start":
             meter=Meter()
             timing, decoded_at_start = {k: 0 for k in timing}, reader.decode_s
             _, preset, next_dir, next_keep_raw, continue_from, depth_mode, remove_base, *options = cmd
@@ -563,6 +616,11 @@ def run(commands, replies, port=view3d.PORT, auth_token=None):
                 replies.put(("start_failed", "unknown subject mode"))
                 continue
             capture = options.get("capture", {})
+            preparation = options.get('preparation')
+            key = (preset, depth_mode, scene_mode, remove_base)
+            if preparation is not None and (prepared is None or prepared['token'] != preparation or prepared['key'] != key):
+                replies.put(('start_failed', 'Tracking preparation expired; start again'))
+                continue
             recorder = None
             log = lambda m: replies.put(("log", m))
             with source.busy, source.lock:
@@ -578,9 +636,19 @@ def run(commands, replies, port=view3d.PORT, auth_token=None):
                     source.scanner.remove_base = remove_base
                     log(f"continuing {Path(continue_from).name}: show the scanner a part it has seen")
                 else:
-                    source.scanner = cl.Scanner(preset, log=log, mode=scene_mode, remove_base=remove_base,
-                                                track_with=options.get("tracker", "gpu"), live_view=True,
-                                                merge_process=True, aim=capture.get("aim"))
+                    if preparation is not None:
+                        source.scanner, prepared = prepared['scanner'], None
+                        aim = capture.get('aim')
+                        source.scanner.aim = tuple(aim) if aim is not None else None
+                        source.scanner.scene.prefer_piece = aim is not None
+                        if aim is not None:
+                            source.scanner.stats['aim'] = list(aim)
+                    else:
+                        source.scanner = cl.Scanner(preset, log=log, mode=scene_mode, remove_base=remove_base,
+                                                    track_with=options.get("tracker", "gpu"), live_view=True,
+                                                    merge_process=True, aim=capture.get("aim"))
+                if not continue_from:
+                    source.scanner.auto_marker_aim = bool(capture.get('automatic_aim', False))
                 capture = dict(capture, scene_mode=getattr(source.scanner.scene, "mode", scene_mode))
                 if capture:
                     source.scanner.stats["capture"] = capture  # (session.json takes every stats key)
@@ -592,7 +660,7 @@ def run(commands, replies, port=view3d.PORT, auth_token=None):
                 source.scanner.on_piece_finished = source.remember_piece
                 source.progress = ScanProgress()
         elif kind == "frame" and source.phase == "scanning" and source.scanner is not None:
-            _, yuyv, grey, depth_buf, bytesperline, (t_c, t_i, t_d), depth4, cleared = cmd
+            _, yuyv, grey, depth_buf, bytesperline, (t_c, t_i, t_d), depth4, cleared, *beside = cmd
             t0 = time.perf_counter()
             if keep_raw:
                 try:
@@ -613,6 +681,8 @@ def run(commands, replies, port=view3d.PORT, auth_token=None):
             t2 = time.perf_counter()
             frame = LazyFrame(yuyv=yuyv, depth_raw=depth_buf, bytesperline=bytesperline, depth4=depth4, cleared=cleared,
                               shape=(fr.H, fr.W), t=t_d, skew_ms=(t_c - t_d) * 1000)  # colour per point
+            if beside and beside[0] is not None:
+                frame["markers2d"] = beside[0]
             with source.lock:
                 s = source.scanner
                 before_piece = len(s.pieces)
@@ -620,6 +690,10 @@ def run(commands, replies, port=view3d.PORT, auth_token=None):
                 new_piece = len(s.pieces) != before_piece
                 points = s.points_kept  # (the cloud lock is held through each ~90 ms merge: no waiting for it)
                 cue = dict(s.cue, base=s.scene.plane is not None, turning=s.object_turns, piece=source.piece_id(),
+                           marker_depth=dict(checked=s.stats.get('markers_checked', False),
+                                             detected=s.stats.get('markers_detected', 0),
+                                             located=s.stats.get('markers_located', 0)),
+                           depth_warning=s.stats.get('depth_warning'),
                            can_start_separate_piece=s.can_start_separate_piece(),
                            reference_ok=getattr(s, "unconfirmed", None) is None,
                            coverage_supported=getattr(s, "track_with", None) == "gpu")
@@ -634,7 +708,7 @@ def run(commands, replies, port=view3d.PORT, auth_token=None):
             cue['performance']=meter.update(time.monotonic(),s.stats['frames'],s.stats['merged'],tracking,time.perf_counter()-t2,stage)
             replies.put(("frame_done", s.stats["merged"], s.stats["frames"], points, tracking,
                          cue, view_mask(s.last_view),
-                         s.view_codes, t_d))
+                         s.view_codes, t_d, getattr(s, 'view_density', None)))
         elif kind == "frame":
             replies.put(("frame_done", 0, 0, 0))
         elif kind == "coverage_preview":
@@ -752,6 +826,9 @@ def run(commands, replies, port=view3d.PORT, auth_token=None):
             finally:
                 source.phase, source.built_key = "done", None
         elif kind == "quit":
+            if prepared is not None:
+                prepared['scanner'].discard()
+                prepared = None
             if server:
                 server.shutdown()
             with source.busy:

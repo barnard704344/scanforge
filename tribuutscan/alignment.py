@@ -8,7 +8,7 @@ import tempfile
 import numpy as np
 
 FILES = ('cloud.ply', 'session.json', 'keyframes.npz', 'merged.npz', 'scene.json',
-         'frame_poses.txt', 'track.csv', 'labels.npz', 'cleanup.json', 'frame-edits.json', 'frame-source.zip')
+         'frame_poses.txt', 'track.csv', 'labels.npz', 'cleanup.json', 'regions.json', 'frame-edits.json', 'frame-source.zip')
 
 
 def rigid(value):

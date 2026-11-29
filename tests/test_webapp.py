@@ -457,7 +457,7 @@ def test_flat_coverage_updates_worker_colours_even_when_tracking_is_lost_and_hol
         assert coverage is not None and coverage != depth
         assert depth == controller.render_depth(cap,current,preview=controller.LIVE_DEPTH)[0]
         _,pixels=coverage.split(b'\n',1)
-        assert (np.frombuffer(pixels,np.uint8).reshape(-1,3)==controller.MODEL_MISSING).all(1).any()
+        assert (np.frombuffer(pixels,np.uint8).reshape(-1,3)==[7,14,23]).all()
         assert 'observed enough' in stats['coverage_stats']['coverage']
         assert controller.scan_view['preview'] == controller.LIVE_DEPTH
         clock.return_value=100.3
@@ -474,7 +474,8 @@ def test_flat_coverage_updates_worker_colours_even_when_tracking_is_lost_and_hol
         assert lost['coverage_image'] != coverage
         _,pixels=lost['coverage_image'].split(b'\n',1)
         colours=np.frombuffer(pixels,np.uint8).reshape(-1,3)
-        assert (colours[:,2]>colours[:,0]).all()
+        dots=colours[:,0] == colours[:,1]
+        assert dots.any() and (colours[dots,1] == colours[dots,2]).all()
         assert lost['coverage_stats']['updated_at'] == 101.
         assert lost['centre_cm'] != stats['centre_cm']
         phase[0]='paused';controller.scan_view['active']=False
@@ -654,3 +655,24 @@ def test_saved_scan_can_open_without_scanner_but_not_during_capture_or_recording
         try:dispatch(service,'open',name='offline-scan')
         except webapp.Conflict:pass
         else:raise AssertionError('Opened saved scan during recording')
+
+
+def test_coverage_publication_does_not_need_depth_preview_or_raw_buffer():
+    phase = ['scanning']
+    render = webapp.workspace_depth_renderer(lambda: phase[0])
+    with patch.dict(controller.scan_view, active=True, t=10., lost=False,
+                    mask=None, model=(np.full((4, 8), 80, np.uint8), None)), \
+         patch.object(webapp.time, 'monotonic', return_value=100.) as clock:
+        first = render.coverage()
+        assert first['coverage_image'] is not None
+        clock.return_value = 100.3
+        controller.scan_view['model'] = (np.full((4, 8), 200, np.uint8), None)
+        second = render.coverage()
+        assert second['coverage_image'] != first['coverage_image']
+        phase[0] = 'paused'
+        clock.return_value = 101.
+        controller.scan_view['model'] = None
+        assert render.coverage()['coverage_image'] == second['coverage_image']
+        phase[0] = 'scanning'
+        controller.scan_view.update(t=0., model=None)
+        assert render.coverage()['coverage_image'] is None

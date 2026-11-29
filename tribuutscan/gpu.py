@@ -104,7 +104,7 @@ def pose_mm(pose_m):
 
 def params(layout, K, size, pose=np.eye(4), ref_inv=np.eye(4), centre=(0, 0, 0), frame=0, far_mm=1000.0,
            near_mm=50.0, min_weight=RAY_MIN_WEIGHT, limit=MAX_VISIBLE, tukey=TUKEY_MM, gate=NORMAL_GATE,
-           area=0.0, reach_mm=1e9, normal_step=1, stride=1, base=(0.0, 0.0, 0.0, 1.0), rect=(0, 0, 0, 0)):
+           area=0.0, reach_mm=1e9, normal_step=1, stride=1, base=(0.0, 0.0, 0.0, 1.0), rect=(0, 0, 0, 0), model_step=1):
     """The parameter block every kernel reads (PARAMS_BYTES; matrices column by column). ICP (icp_sums):
     tukey, gate, area (pixel footprint scale), reach_mm, stride, base; maps and model normals:
     normal_step; ray cast: min_weight, rect (pixels x0, y0, x1, y1 it covers; x1 = 0: all)."""
@@ -116,7 +116,7 @@ def params(layout, K, size, pose=np.eye(4), ref_inv=np.eye(4), centre=(0, 0, 0),
     out += struct.pack("<4f", *layout.origin, layout.voxel_mm)
     out += struct.pack("<4f", layout.trunc_mm, near_mm, far_mm, tukey)
     out += struct.pack("<4f", *centre, gate)
-    out += struct.pack("<4f", min_weight, 0.8, RAY_STEPS, 0)
+    out += struct.pack("<4f", min_weight, 0.8, RAY_STEPS, model_step)
     out += struct.pack("<4I", *layout.dims, layout.capacity)
     out += struct.pack("<4I", w, h, frame, limit)
     out += struct.pack("<4f", area, reach_mm, normal_step, stride)
@@ -209,7 +209,7 @@ def preview_codes(vref, nref, vcur, pose, base, weight, min_weight, step=2):
 
 
 def icp_sums(vcur, ncur, pose, vref, nref, ref_inv, K, centre, tukey=TUKEY_MM, gate=NORMAL_GATE, area=0.0,
-             reach_mm=1e9, stride=1, base=(0.0, 0.0, 0.0, 1.0)):
+             reach_mm=1e9, stride=1, base=(0.0, 0.0, 0.0, 1.0), model_step=1):
     """The ICP sums (ICP_VALUES, float64) of a frame's maps (camera) against a ray-cast model's maps
     (world, seen from the reference camera; world -> reference camera = ref_inv), the frame placed at
     `pose` (camera -> world, mm). Every `stride`-th frame pixel each way takes part; each is matched to
@@ -230,11 +230,32 @@ def icp_sums(vcur, ncur, pose, vref, nref, ref_inv, K, centre, tukey=TUKEY_MM, g
     q = p @ ref_inv[:3, :3].T + ref_inv[:3, 3]
     front = q[:, 2] > 0
     with np.errstate(divide="ignore", invalid="ignore"):
-        u = np.floor(q[:, 0] / q[:, 2] * K[0, 0] + K[0, 2] + 0.5)
-        v = np.floor(q[:, 1] / q[:, 2] * K[1, 1] + K[1, 2] + 0.5)
+        uf = q[:, 0] / q[:, 2] * K[0, 0] + K[0, 2]
+        vf = q[:, 1] / q[:, 2] * K[1, 1] + K[1, 2]
+        u = np.floor(uf / model_step + 0.5) * model_step
+        v = np.floor(vf / model_step + 0.5) * model_step
     inside = front & (u >= 0) & (u <= w - 1) & (v >= 0) & (v <= h - 1)
     j = np.where(inside, v * w + u, 0).astype(np.int64)
     qr, nr = vref.reshape(-1, 4)[j], nref.reshape(-1, 4)[j]
+    if model_step > 1:
+        u0, v0 = np.floor(np.nan_to_num(uf) / model_step) * model_step, np.floor(np.nan_to_num(vf) / model_step) * model_step
+        valid = front & (u0 >= 0) & (v0 >= 0) & (u0 + model_step < w) & (v0 + model_step < h)
+        k = np.flatnonzero(valid)
+        x, y = u0[k].astype(int), v0[k].astype(int)
+        vertices = np.stack([vref[y, x], vref[y, x+model_step], vref[y+model_step, x], vref[y+model_step, x+model_step]], 1)
+        normals = np.stack([nref[y, x], nref[y, x+model_step], nref[y+model_step, x], nref[y+model_step, x+model_step]], 1)
+        continuous = (vertices[..., 3] > 0).all(1) & (normals[..., 3] > 0).all(1) \
+            & (np.linalg.norm(vertices[:, 1:, :3] - vertices[:, :1, :3], axis=2).max(1)
+               <= np.maximum(2., 2.5 * vertices[:, 0, 3] * model_step / min(K[0, 0], K[1, 1])))
+        k, vertices, normals = k[continuous], vertices[continuous], normals[continuous]
+        fx, fy = (uf[k]-u0[k])/model_step, (vf[k]-v0[k])/model_step
+        weights = np.stack([(1-fx)*(1-fy), fx*(1-fy), (1-fx)*fy, fx*fy], 1)
+        qr[k] = (vertices * weights[..., None]).sum(1)
+        ns = (normals[..., :3] * weights[..., None]).sum(1)
+        length = np.linalg.norm(ns, axis=1)
+        good = length > 0
+        nr[k[good], :3] = ns[good] / length[good, None]
+        nr[k[good], 3] = 1
     base = np.asarray(base, np.float64)
     reach = ((p - qr[:, :3]) ** 2).sum(1) / reach_mm ** 2
     matched = inside & (qr[:, 3] > 0) & (nr[:, 3] > 0) & (qr[:, :3] @ base[:3] + base[3] > 0) & (reach < 1)

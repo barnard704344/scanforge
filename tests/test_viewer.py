@@ -3,6 +3,35 @@ import numpy as np
 from tribuutscan import viewer, controller
 
 
+def test_captured_point_colours_follow_observations_and_hide_sensor_only_pixels():
+    codes = np.array([[1, 255, 255, 255]], np.uint8)
+    density = np.array([[255, 1, 128, 255]], np.uint8)
+    before = codes.copy()
+    image = controller.scan_points_image(codes, density)
+    colours = image[1, [1, 3, 5, 7]].astype(int)
+    assert np.array_equal(colours[0], [7, 14, 23])
+    yellow, blue, green = colours[1:]
+    assert yellow[0] > yellow[1] > yellow[2]
+    assert blue[2] > blue[1] > blue[0]
+    assert green[1] > green[2] > green[0]
+    assert np.array_equal(codes, before)
+
+
+def test_countdown_waits_for_tracking_and_cancel_releases_preparation():
+    import queue
+    from types import SimpleNamespace as NS
+    from unittest.mock import Mock
+    app = NS(scan_state='counting', count={'until': 0, 'from': None},
+             live={'preparation': 42, 'prepared': False, 'commands': queue.Queue()},
+             begin_scan=Mock(), log=Mock())
+    assert 'Preparing tracking' in viewer.App.check_countdown(app)[0]
+    app.begin_scan.assert_not_called()
+    viewer.App.cancel_countdown(app)
+    assert app.scan_state == 'idle' and app.count is None
+    assert app.live['commands'].get_nowait() == ('unprepare', 42)
+    assert app.live.get('preparation') is None
+
+
 def test_previews_resample_to_any_width():
     img = np.arange(800 * 1280).reshape(800, 1280)
     for width in (viewer.SIDE_W, viewer.DEPTH_W, 1280, 333):
@@ -289,6 +318,8 @@ def test_the_aim_outlines_the_centre_piece_and_follows_a_pick():
         viewer.aim_view.update(pick=None, follow=None, idle=True)
         piece = viewer.aim_once(Cap, buf, collections.deque(maxlen=5))
         assert piece is not None and piece["at"] is None  # automatic: the image centre, as a scan without an aim
+        assert np.any(np.all(piece["pix"] == piece["start_at"], axis=1))
+        assert viewer.App.__new__(viewer.App).aim_for_start() == list(piece["start_at"])
         u = piece["pix"][:, 0]
         assert 560 <= u.min() and u.max() < 760 and piece["plane"]  # the centre box, the table cut
         assert piece["coverage"] > 0.9 and piece["colour"].shape == piece["pix"].shape
@@ -564,7 +595,7 @@ def test_a_dead_worker_clears_saving_and_can_be_replaced():
     logs = []
     app = SimpleNamespace(live=live, scan_state="saving", lighter=Mock(), log=logs.append,
                           switching={"busy": False}, lost=False, countdown=SimpleNamespace(get=lambda: True),
-                          start_worker=Mock())
+                          start_worker=Mock(), prepare_scan=Mock())
     with patch.dict(viewer.scan_view):
         viewer.App.check_scan(app)
     assert app.scan_state == "idle" and app.count is None
@@ -635,7 +666,7 @@ def test_paused_acknowledgement_keeps_native_inspection_and_stop_saves_same_sess
     feeder.out.put(("paused", [], None))
     with patch.dict(viewer.scan_view):
         viewer.App.check_scan(app)
-    assert "Live 3D model" in app.log.call_args.args[0]
+        assert "coverage" in app.log.call_args.args[0]
     assert app.scan_state == "paused"
     viewer.App.toggle_scan(app)
     feeder.transition.assert_called_with("saving", ("stop", True))
@@ -671,7 +702,7 @@ def test_cancel_stops_new_scan_frames_and_acknowledgement_reenables_start():
     proc = NS(exitcode=None)
     live = {"proc": proc, "commands": commands, "replies": queue.Queue(), "name": "a-live-scan", "done": deque()}
     app = NS(live=live, scan_state="paused", log=Mock(), lighter=Mock(), ticks=deque(),
-             lost=False, switching={"busy": False}, countdown=NS(get=lambda: True), start_worker=Mock())
+             lost=False, switching={"busy": False}, countdown=NS(get=lambda: True), start_worker=Mock(), prepare_scan=Mock())
     feeder = live["feeder"] = viewer.Feeder(app)
     viewer.App.cancel_scan(app)
     assert app.scan_state == "cancelling"
@@ -974,3 +1005,90 @@ def test_continue_restores_saved_subject_type_before_starting_worker():
             else:raise AssertionError('expected to stop before hardware capture')
             assert app.scene_mode.get() == saved
             app.start_worker.assert_called_once()
+
+
+def test_start_with_missing_picked_depth_does_not_fall_back_to_centre():
+    saved = dict(viewer.aim_view)
+    try:
+        viewer.aim_view.update(pick=(200., 200.), piece=None, idle=True)
+        app = viewer.App.__new__(viewer.App)
+        messages = []
+        app.log = messages.append
+        app.begin_scan()
+        assert 'picked object has no fresh depth' in messages[0]
+    finally:
+        viewer.aim_view.clear()
+        viewer.aim_view.update(saved)
+
+
+def test_colour_aim_with_no_nearby_depth_keeps_previous_aim():
+    saved = dict(viewer.aim_view)
+    try:
+        old = (640., 400.)
+        viewer.aim_view.update(pick=old, all=(np.array([[0., 0., 250.]]), np.array([[640, 400]])))
+        app = viewer.App.__new__(viewer.App)
+        app.scan_state = 'idle'
+        app.aim_click('Colour', 0, 0)
+        assert viewer.aim_view['pick'] == old
+        assert 'No depth at that colour pixel' in app.message
+    finally:
+        viewer.aim_view.clear()
+        viewer.aim_view.update(saved)
+
+
+def test_start_uses_the_automatic_preview_component_not_the_image_centre():
+    saved = dict(viewer.aim_view)
+    try:
+        viewer.aim_view.update(idle=True, t=viewer.time.monotonic(),
+                               piece={'at': None, 'start_at': (620., 632.)})
+        app = viewer.App.__new__(viewer.App)
+        assert app.aim_for_start() == [620., 632.]
+        viewer.aim_view.update(piece=None, pick=None)
+        messages = []
+        app.log = messages.append
+        app.begin_scan()
+        assert 'no object has a fresh depth outline' in messages[0]
+    finally:
+        viewer.aim_view.clear()
+        viewer.aim_view.update(saved)
+
+
+def test_worker_coverage_is_kept_without_its_old_raw_depth_buffer():
+    import queue
+    from collections import deque
+    from types import SimpleNamespace as NS
+    from unittest.mock import patch
+    app = viewer.App.__new__(viewer.App)
+    app.scan_state, app.lost, app.switching = 'scanning', False, {'busy': False}
+    app.depth = NS(cap=NS(width=128, height=80, bytesperline=160))
+    app.tracked_reference = viewer.TrackedReference()
+    out = queue.Queue()
+    app.live = {'feeder': NS(out=out), 'proc': NS(exitcode=None), 'done': deque(),
+                'progress': viewer.livescan.ScanProgress()}
+    codes = np.full((40, 64), 200, np.uint8)
+    out.put(('frame_done', (2, 10, 250, True, {'piece': 1}, None, codes, 10.), None))
+    with patch.dict(viewer.scan_view):
+        app.check_scan()
+        assert viewer.scan_view['model'][0] is codes
+        assert app.tracked_reference.raw is None
+
+
+def test_point_finish_shows_only_captured_surfaces_and_preserves_input():
+    codes=np.zeros((120,240),np.uint8)
+    codes[:,60:120]=1
+    codes[:,120:180]=80
+    codes[:,180:]=200
+    before=codes.copy()
+    rgb=viewer.scan_points_image(codes)
+    assert rgb.shape == (240,480,3)
+    assert (rgb[:,:240] == [7,14,23]).all()  # unknown and sensor-only are not scan points
+    thin=rgb[:,240:360].reshape(-1,3)
+    done=rgb[:,360:].reshape(-1,3)
+    thin_dots=thin[thin[:,0] == thin[:,1]]
+    done_dots=done[done[:,0] == done[:,1]]
+    assert len(thin_dots) == np.count_nonzero(codes == 80)
+    assert len(done_dots) == np.count_nonzero(codes == 200)
+    assert (thin_dots[:,1] == thin_dots[:,2]).all() and (done_dots[:,1] == done_dots[:,2]).all()
+    assert done_dots[:,0].min() > thin_dots[:,0].max()
+    assert len(done_dots) < len(done)/2  # leave gaps between points, not a filled surface
+    assert np.array_equal(codes,before)

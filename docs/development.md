@@ -46,14 +46,17 @@ Choose checks for the changed paths and report what actually ran.
 | Area | Main sources |
 | --- | --- |
 | HTTP host, pairing, previews, restart | `tribuutscan/webapp.py` |
+| Saved-workspace CAD palette and task dock | `tribuutscan/web/workspace-panel.js`, `workspace-panel.css` |
 | Browser capture and saved-result pages | `tribuutscan/web/` |
 | Saved-scan manual alignment and full-session save | `tribuutscan/alignment.py`, `tribuutscan/web/alignment.*` |
 | Saved-frame catalogue, preserved baseline and section rebuilds | `tribuutscan/frame_editor.py`, `web/frame-editor.*` |
+| Scattered-point fitting, CAD face/offset worker and error view | `tribuutscan/surface_fit.py`, `surface_fit_cad.py`, `web/surface-fit-tools.js` |
+| Offset shells and optional headless FreeCAD STEP worker | `tribuutscan/thickness.py`, `thickness_step.py`, `web/thickness-tools.js` |
 | Mesh island analysis and filtering worker | `tribuutscan/islands.py`, editing history in `edit_session.py` |
 | Paced recovery search selection | `tribuutscan/recovery.py` (integration in `cloud.py`) |
 | Bounded local surface refinement worker | `tribuutscan/alignment_refine.py` |
 | Scan Library metadata, provenance, storage and thumbnails | `tribuutscan/scan_library.py`, `tribuutscan/web/library.*` |
-| Editable copies, transactional history and cleanup masks | `tribuutscan/edit_session.py`, `tribuutscan/cleanup.py` |
+| Editable copies, transactional history and cleanup masks | `tribuutscan/edit_session.py`, `tribuutscan/cleanup.py`, `tribuutscan/region_edit.py` |
 | Shared capture controller and optional desktop adapter | `tribuutscan/controller.py`, `tribuutscan/viewer.py` |
 | Scan worker and progress/performance messages | `tribuutscan/livescan.py` |
 | Scanner tracking and point-cloud merge | `tribuutscan/cloud.py` |
@@ -107,6 +110,15 @@ restore fallback for older sessions without fused state. Crops retire mesh expor
 they do not automatically launch a new mesh job. Test rotated axes, repeated
 crop/expand/clear, history and unchanged frame archives with `test_edit_session`.
 
+Region selectors use viewer metres; `cleanup.keep` converts camera-world millimetres.
+Keep Python masks and `web/region-tools.js` masks consistent. Named definitions live
+in `regions.json`, with only their IDs/names in session metadata to keep regular
+polling small. Local smoothing uses NumPy adjacency accumulation in a separate
+bounded host worker; do not introduce a CAD dependency into the HTTP process.
+It changes mesh vertices/normals only, preserves scalar attributes/topology, and
+retires STL/solid exports. Tests: `test_region_edit`, `test_region_tools_ui.mjs`
+and `test_saved_lasso_ui.mjs`. See [local cleanup](local-cleanup.md).
+
 ## Measuring performance
 
 Measure camera delivery, processed/tracked frames and geometry acceptance
@@ -117,6 +129,28 @@ then validate live behaviour with the scanner.
 The rolling performance meter reports wall-clock timing around processing stages.
 It is not a GPU timestamp profiler. Readbacks, scheduling and CPU orchestration can
 be included in those timings; a displayed FPS value alone cannot locate a bottleneck.
+
+For tracking stalls, replay a live take's raw copy with the per-frame benchmark:
+
+```bash
+.venv/bin/python -m tribuutscan.trackbench <take>/<stamp>-rec --label x --csv
+.venv/bin/python -m tribuutscan.trackbench <take>/<stamp>-rec --against captures/bench/<run>.json
+```
+
+It replays the take in-process exactly as the live worker builds frames, including
+its aim and automatic marker aim. It reports ms/frame percentiles, frames over 50
+and 100 ms, time per cause (also for the slow frames alone), statuses and recovery
+counters, marker-map health, pose jumps and the doubled-surface ratio. Merge-process
+timing makes repeat runs differ slightly, so compare against repeated baselines.
+A replay feeds every recorded frame however long the previous one took, so it
+cannot show the live benefit of shorter frames (less motion between processed
+frames).
+
+`python -m tribuutscan.registration <take>/<stamp>-rec` estimates colour-to-depth
+registration without a target. It aligns occluding depth edges, projected through
+the colour model, with colour gradients across those edges. It follows a known
+artificial shift 1:1, but different groups of views disagree by about 2 px
+(depth-edge bias), so treat it as a 2–3 px bound, not a sub-pixel certificate.
 
 The standalone `bakeoff` benchmark encountered a NVIDIA GPU timestamp readback hang
 on the development host. A software-adapter run is not a valid substitute for a

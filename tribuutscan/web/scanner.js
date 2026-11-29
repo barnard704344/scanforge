@@ -120,11 +120,11 @@ function render(next) {
   const enteredPause=next.phase==='paused'&&(state?.phase!=='paused'||state?.instance!==next.instance);
   state=next; lastReceived=Date.now(); stale=false; paired=true;
   const inspect=state.phase==='paused';
-  const mainPane=$(inspect?'coverage-pane':'depth-pane'), sidePane=$(inspect?'depth-pane':'coverage-pane');
+  const mainPane=$('coverage-pane'), sidePane=$('depth-pane');
   if(mainPane.parentElement!==$('main-view'))$('main-view').append(mainPane);
   if(sidePane.parentElement!==$('side-view'))$('side-view').append(sidePane);
-  $('main-title').textContent=inspect?'Coverage · Paused':'Camera views';
-  $('side-title').textContent=inspect?'Live depth':'Coverage';
+  $('main-title').textContent=inspect?'Captured scan · Paused':'Captured scan';
+  $('side-title').textContent='Live depth';
   $('inspection-tools').hidden=!inspect;
   if(enteredPause)loadPausedInspection();
   else if(!inspect&&inspection)clearInspection();

@@ -17,9 +17,9 @@ The workspace uses the available screen up to 1920 pixels wide. On desktop,
 the capture view fits the viewport height, with longer tool lists scrolling
 inside the right panel. Smaller laptops use a more compact layout.
 
-- **Left:** Coverage, Colour and IR previews. Their live image areas use 16:9 frames.
-- **Centre:** Depth, with distance guidance directly beneath it, then capture,
-  tracking and geometry status. Tap Depth or Colour to select the subject.
+- **Left:** Depth with distance guidance, followed by Colour and IR. Their live image areas use 16:9 frames.
+- **Centre:** Captured scan points, followed by capture, tracking and geometry status.
+  Tap Depth or Colour on the left to select the subject.
 - **Right:** Four tool tabs, with the current phase, processing FPS/time when
   available, and capture actions beneath the tabs.
 
@@ -78,16 +78,38 @@ unusable code. Check the host network and listen address. See
 
 ## Distance and paused coverage
 
-The distance gauge belongs to **Depth**, including when Depth moves to the left
-during inspection. The optimal band is guidance; a grey **Last** marker is an aged
+The distance gauge stays beneath **Depth** in the left column.
+The optimal band is guidance; a grey **Last** marker is an aged
 reading, not current depth. See [distance and coverage](user-guide.md#read-distance-and-coverage)
 for the coverage colours and limitations.
 
-**Pause & inspect** moves the same coverage pane into the centre. Drag it to turn
+Live coverage raycasts the accumulated GPU volume after fusion, across the whole
+camera view rather than the tracker's cropped matching area. It updates up to
+four times per second independently of the faster tracking loop. Publication does
+not require a matching raw depth buffer or a new Depth preview, so a held or
+delayed depth preview cannot freeze an otherwise advancing coverage image.
+Captured surfaces progress from yellow (few observations), through blue, to
+green (enough observations for the coverage threshold). Colour comes from the
+captured volume's observation weights, rather than surface angle. Current sensor-only
+pixels are hidden. Every captured coverage sample is shown in a 1280×800 image
+for the scanner's native coverage map, rather than thinning samples into a small
+preview. The same finish applies during live capture and paused
+rotation; it is a projection of the captured volume, not a separate live-cloud
+viewer or an overall completion percentage.
+Coverage classification and observation strength are generated together in one
+GPU pass/readback, keeping the same colours without a second preview calculation.
+
+When starting a new take, the host prepares GPU tracking before accepting frames.
+If preparation takes longer than the countdown, the status shows **Preparing
+tracking** until it is ready. Cancelling at this stage releases the prepared
+tracker without recording a take. This avoids a GPU startup gap between the
+first captured frames; it does not guarantee recovery from later tracking loss.
+
+**Pause & inspect** enables inspection in the central captured-scan pane. Drag it to turn
 the coverage camera, and use scroll/pinch or its buttons to zoom. This uses the
 existing GPU coverage classifications rendered on the host. It does not open a
-separate live point-cloud viewer. **Resume** returns coverage to the left and Depth
-to the centre. Camera inspection does not change the scan's tracking pose.
+separate live point-cloud viewer. **Resume** restores the live scan camera in the
+same central pane. Camera inspection does not change the scan's tracking pose.
 
 ## Phone layout
 
@@ -149,3 +171,25 @@ links are shown. See [STL export](cad-handoff.md).
 keyframe contributions, exclude/include ranges, or align a selected section
 against retained frames with the existing mouse/landmark controls. Rebuilds and
 Undo/Redo run through editing-copy history. See [frame editor](frame-editor.md).
+
+
+Saved scans provide brush painting with erasing, geometric plane/box/cylinder
+cuts, reusable named regions and local mesh smoothing in **Cleanup**. Advanced
+tools are grouped in expandable sections. See [local cleanup](local-cleanup.md)
+for the editing-copy workflow and mesh/export limitations.
+
+**Mesh → Thicken surface** creates a previewable 5 mm cutting shell. Its separate
+STL and optional faceted STEP downloads appear in Export; see
+[cutting shells](cutting-shell.md).
+
+**Cleanup → Fit CAD surface to selection** opens **Mesh → Fit CAD surface** with
+the selected brush/lasso region. Plane/B-spline preview, sampled error colours,
+optional smooth thickening, saved-setting editing and STEP export share the
+saved workspace; see [surface fitting](surface-fitting.md).
+
+
+## CAD-style saved controls
+
+The saved workspace uses labelled icon palettes, one active tool inspector and a
+fixed Preview/Apply/Save/Cancel area. Available exports and the separate-copy
+command live in Export. See the [saved control panel guide](saved-controls.md).

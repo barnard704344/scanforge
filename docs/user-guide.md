@@ -76,8 +76,9 @@ and Origin relationship used by the command gateway.
 See the [illustrated web UI tour](web-ui.md) for desktop, camera tools, QR pairing
 and phone screenshots.
 
-The desktop workspace fills the available screen up to 1920 pixels wide. Coverage,
-Colour and IR stay on the left, with Depth in the centre. On desktop, longer tool
+The desktop workspace fills the available screen up to 1920 pixels wide. Depth
+and its distance gauge, Colour and IR stay on the left; captured scan points stay
+in the centre. On desktop, longer tool
 lists scroll inside the right panel so they do not push the scan views off screen.
 Phones use a stacked layout.
 
@@ -107,8 +108,11 @@ been removed to leave more space for the scan views.
    bands, not a calibration guarantee or a claim that every surface gives depth.
 3. Pick the subject in Depth or Colour if automatic selection is wrong. Reset aim
    clears that selection.
-4. Choose spacing: Fine 0.5 mm, Medium 1 mm or Coarse 2 mm. Spacing is a voxel/cloud
-   sampling choice, not the scanner's measurement accuracy.
+4. Choose spacing: Detail 0.25 mm, Fine 0.5 mm, Medium 1 mm or Coarse 2 mm. Detail
+   retains every depth pixel for point merging and uses 0.25 mm voxels when making
+   the saved mesh; GPU tracking keeps its normal sampling and volume resolution.
+   It needs more host memory and processing for the output. Spacing is a sampling
+   choice, not the scanner's measurement accuracy or a way to recover absent depth.
 5. Choose **Keep raw frames** if replay and diagnosis will be needed. Enable or
    disable automatic meshing according to the time available after capture.
 6. Start the scan, allow GPU preparation to finish, and move with overlap between
@@ -123,17 +127,30 @@ new take when deliberately changing subject mode.
 The distance gauge stays below Depth. It uses current picked/tracked-object depth
 where reliable, with a centre reading as fallback. A grey **Last** marker is an
 aged historical reading. It is not current distance or evidence of good tracking.
+The gauge also checks the object's depth spread: a good median distance can hide
+parts extending beyond the range. Follow near/far-limit advice before starting.
+
+For round reflective markers, the host refines centres at full image resolution
+and checks their colour even on packed live frames. Moderate camera colour casts
+are allowed. A marker on curved material can use a consistent centre depth when
+its outer depth ring is not planar. Missing or discontinuous dot depth is rejected.
+During tracking loss, the status reports how many visible markers have usable
+depth; visibility in Colour alone does not provide a 3D tracking reference.
 
 | Coverage appearance | Meaning |
 | --- | --- |
-| Blue, with surface shading | The model has sufficient observations under the current coverage threshold |
-| Yellow/amber, patterned | More observations may help |
-| Pink, dotted | The sensor sees surface not yet represented by a model hit |
-| Unclassified/background | No classification; it cannot automatically be counted as an unscanned hole |
+| Yellow points | Captured surface with few observations; another pass may help |
+| Blue points | Captured surface with intermediate observation strength |
+| Green points | Captured surface with sufficient observations under the coverage threshold |
+| Empty/background | No captured surface drawn in this view; this does not prove a hole in the whole object |
+
+The live and paused coverage views use a point-style finish from the captured GPU
+volume. Current sensor-only pixels are hidden so they do not look like saved
+geometry. Depth remains the place to see what the sensor currently measures.
 
 Percentages concern classified cells in the visible object, not the whole subject.
 Neither a high percentage nor a high camera FPS proves that a scan is complete.
-The three-colour coverage map and movable coverage camera require GPU tracking;
+The captured-surface preview and movable coverage camera require GPU tracking;
 CPU capture/tracking does not provide the same volume-classification display.
 
 If tracking is lost, the flat coverage map can still refresh from the last tracked
@@ -146,14 +163,14 @@ See [tracking recovery](tracking-recovery.md) for behaviour and a scanner trial.
 
 ## Pause and inspect
 
-After **Pause & inspect** finishes draining accepted frames, coverage moves into
-the centre and Depth moves left. Drag coverage to turn its camera around the
+After **Pause & inspect** finishes draining accepted frames, the central captured
+scan can be inspected. Drag it to turn its camera around the
 captured subject. Scroll, pinch or use +/− to zoom; **Reset view** returns to the
 starting coverage camera. The existing volume classifications are rendered on the
 host and returned as images. There is no replacement point-cloud viewport.
 
-**Resume** cancels pending inspection requests, restores live coverage to the left,
-and restores Depth to the centre. Inspection changes do not change the scan's
+**Resume** cancels pending inspection requests and restores the live coverage
+camera in the same central pane. Inspection changes do not change the scan's
 tracking pose. Keep overlap with the last tracked view when resuming.
 
 ## Finish, cancel or continue

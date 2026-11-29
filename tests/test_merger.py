@@ -187,3 +187,53 @@ def test_live_frames_with_their_depth_packed_track_as_decoded_ones():
                 assert [k[0] for k in ref.keyframes] == [k[0] for k in sc.keyframes]
     finally:
         calib.use(before)
+
+
+def test_live_recovery_models_are_built_in_the_merge_process_and_match_the_synchronous_ones():
+    """A live scan (live_view + merge process) asks for relock levels and shape features ahead of a loss; they come
+    back as arrays from the merge process and rebuild into the same Open3D models the frame would have built."""
+    try:
+        from tribuutscan import synth
+        from tribuutscan import fuse, session
+    except ImportError:  # needs Open3D (.venv)
+        return
+    import tempfile
+    import time
+    from pathlib import Path
+    from tribuutscan import calib
+    from tribuutscan import frames as fr
+    before = calib.CAMERA.spec
+    calib.use(calib.ESTIMATES)
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            rec = Path(tmp) / "t-rec"
+            synth.generate(rec, n_frames=16)
+            frames = list(fr.read_recording(rec, yuyv=True))
+            sc = cl.Scanner(log=lambda *a: None, track_with="gpu", merge_min_s=0.0, merge_process=True, live_view=True)
+            assert sc.background_models
+            for i, frame in enumerate(frames):
+                sc.feed(frame, i)
+            sc.sync_merges()
+            sc.recovery_ask_t = None
+            sc.lost_run = 1  # a loss asks at once
+            sc.refresh_recovery_models(None)
+            deadline = time.monotonic() + 60
+            while sc.merge_proc.recovery_cache is None or sc.merge_proc.recovery_cache[0] < sc.stats["merged"]:
+                assert time.monotonic() < deadline
+                sc.merge_proc.poll()
+                time.sleep(0.05)
+                sc.refresh_recovery_models(None)
+            levels, shape = sc.recovery_models()
+            assert sc.recovery_models()[0] is levels  # built once per reply
+            want = fuse.levels(sc.model_points() / 1000)
+            assert len(levels) == len(want)
+            for got, ref in zip(levels, want):
+                assert np.allclose(np.asarray(got.points), np.asarray(ref.points))
+                assert np.allclose(np.abs(np.asarray(got.normals)), np.abs(np.asarray(ref.normals)), atol=1e-6)
+            pcd, feature = session.shape_features(sc.model_points(min_seen=2))
+            assert np.allclose(np.asarray(shape[0].points), np.asarray(pcd.points))
+            assert np.allclose(shape[1].data, feature.data)
+            sc.flush()
+            sc.close()
+    finally:
+        calib.use(before)

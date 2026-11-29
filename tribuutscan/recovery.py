@@ -17,7 +17,7 @@ class SearchBudget:
         now = float(stamp) if stamp is not None and math.isfinite(stamp) else frame / 30.
         if self.last is not None and 0 <= now - self.last < self.interval - 1e-9:
             return None
-        methods = ('object features', 'scene features', 'shape')
+        methods = ('markers', 'local', 'object features', 'scene features', 'shape')
         for offset in range(len(methods)):
             index = (self.next_method + offset) % len(methods)
             if methods[index] in available:

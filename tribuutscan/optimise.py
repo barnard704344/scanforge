@@ -416,7 +416,8 @@ def process(scanner, directory, action, log=print, box=None):
     if action == "mesh":
         from . import fusion
         try:
-            report = fusion.make_mesh(directory, log=log, scanner=scanner)
+            voxel_mm = min(fusion.VOXEL_MM, cl.PRESETS_MM[scanner.preset])
+            report = fusion.make_mesh(directory, log=log, scanner=scanner, voxel_mm=voxel_mm)
         except (ValueError, FileNotFoundError) as e:  # no recordings noted or kept, or another camera
             count = make_mesh(scanner, directory)
             if count:

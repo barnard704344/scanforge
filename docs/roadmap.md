@@ -27,9 +27,11 @@ fit residuals and clear indication of which points support each fit.
 
 ## 2. Finish cleanup
 
-Previewed floating-island removal is implemented with editing-copy Undo/Redo; see
-[mesh cleanup](mesh-cleanup.md). Extend the lasso/crop/base tools with plane cuts,
-controlled smoothing, hole filling and mesh reduction. Preserve original sessions,
+Brush selection with erasing, plane/box/cylinder sample cuts, reusable named
+regions and local mesh smoothing are implemented with editing-copy Undo/Redo;
+see [local cleanup](local-cleanup.md). Previewed floating-island removal is also
+available; see [mesh cleanup](mesh-cleanup.md). Next: live background masking
+before tracking/fusion, true solid Boolean cuts, hole filling and mesh reduction. Preserve original sessions,
 editing-copy history and the distinction between measured and reconstructed
 surfaces. Mesh reduction should report geometric deviation, not just triangle count.
 
@@ -56,4 +58,8 @@ related versions, owned storage details and reversible Bin. See the
 state with the session, and provide portable project packaging that accounts for
 raw-recording dependencies.
 [Surface STL export](cad-handoff.md) supports external CAD workflows. Importing
-CAD projects/STEP into the library and native STEP reverse engineering remain later work.
+CAD projects/STEP into the library and multi-patch/whole-part reverse engineering remain later work.
+Single-region plane and cubic B-spline fitting, error inspection and optional smooth
+thickened STEP are now implemented; see [surface fitting](surface-fitting.md).
+Closed thickened cutting shells with STL and optional FreeCAD faceted STEP export
+are now available; see [cutting shells](cutting-shell.md).

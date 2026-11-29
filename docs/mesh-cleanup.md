@@ -1,8 +1,7 @@
 # Floating mesh islands
 
-Open a saved scan and generate its surface in **Mesh**. In **Cleanup → Remove
-floating mesh islands**, enter a minimum component size in triangles, then press
-**Preview islands**. The default is 1,000 triangles.
+Open a saved scan and generate its surface in **Mesh**. In **Cleanup → Islands**, enter a minimum component size in triangles, then press
+**Preview**. The default is 1,000 triangles.
 
 ![Preview of two small floating islands beside a synthetic sphere](images/mesh-islands-preview.png)
 
@@ -18,11 +17,11 @@ Orbit the mesh and inspect the pink regions. Detached components can be intentio
 parts, thin features or incomplete surfaces. Increase/decrease the threshold and
 preview again to change the selection. A new threshold cancels the old preview.
 
-**Cancel preview** restores the original local display without saving anything.
+**Cancel** restores the original local display without saving anything.
 Leaving Cleanup, changing the scan/mesh, drawing a lasso or starting another edit
 also clears the preview. A preview with no selected triangles cannot be applied.
 
-**Remove previewed** saves the removal. An original scan first gets an automatic
+**Remove** saves the removal. An original scan first gets an automatic
 editing copy; subsequent mesh edits use that copy's existing history. **Undo**
 restores the previous surface and exports, and **Redo** reapplies the edit. The
 usual editing-history limit applies. Source scans remain unchanged.

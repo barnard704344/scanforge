@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 import queue
 import secrets
+import shutil
 import signal
 import socket
 import subprocess
@@ -37,8 +38,8 @@ from .image import write_png
 WEB = Path(__file__).parent / 'web'
 # Host-local RPC must never send scan data or its internal key to an environment proxy.
 urlopen = build_opener(ProxyHandler({})).open
-ACTIONS = {'optimise', 'small', 'medium', 'large', 'mesh', 'base-off', 'base-on', 'crop', 'crop-off'}
-SETTINGS = {'scene_mode': ('still', 'free'), 'preset': ('small', 'medium', 'large'), 'keep_raw': bool, 'remove_base': bool,
+ACTIONS = {'optimise', 'detail', 'small', 'medium', 'large', 'mesh', 'base-off', 'base-on', 'crop', 'crop-off'}
+SETTINGS = {'scene_mode': ('still', 'free'), 'preset': ('detail', 'small', 'medium', 'large'), 'keep_raw': bool, 'remove_base': bool,
             'mesh_after': bool, 'countdown': bool, 'record_rate': tuple(core.RECORD_RATES),
             'hold_depth': bool,
             'find_markers': bool, 'imu_wanted': bool}
@@ -77,30 +78,42 @@ def save_subject(subject):
 def workspace_depth_renderer(phase=lambda: None):
     """Keep live depth separate from the flat, camera-aligned coverage display."""
     image, coverage_stats, rendered = None, {}, -float('inf')
+    lock = threading.Lock()
+    last_codes = None
 
-    def render(cap, buf):
-        nonlocal image, coverage_stats, rendered
-        depth, stats = core.render_depth(cap, buf, preview=core.LIVE_DEPTH)
+    def coverage():
+        with lock:
+            return update_coverage()
+
+    def update_coverage():
+        nonlocal image, coverage_stats, rendered, last_codes
         now = time.monotonic()
         view = core.scan_view.copy()
         paused = phase() == 'paused'
-        if not view['active'] and not paused:
+        if (not view['active'] and not paused) or (view.get('t') == 0 and view.get('model') is None):
             image, coverage_stats, rendered = None, {}, -float('inf')
+            last_codes = None
         elif (not paused and view.get('model') is not None
-                and 0 <= now-view.get('t', 0) < 1 and now-rendered >= 1/core.SCAN_SIDE_FPS):
+                and view['model'][0] is not last_codes
+                and now-rendered >= 1/core.SCAN_SIDE_FPS):
             codes = view['model'][0]
             # These are already 2D worker classifications. In particular, lost
             # tracking supplies a fresh map of the scan from the last good pose.
             # Never gate it on current sensor depth or an accepted camera pose.
-            rgb = core.fit(np.zeros((*codes.shape, 3), np.uint8), core.DEPTH_W)
-            core.paint_model(rgb, codes)
+            rgb = core.scan_points_image(codes, view.get('density'))
             image = core.ppm(rgb)
             counts = core.visible_coverage(codes, None if view['lost'] else view.get('mask'))
             coverage_stats = {'coverage': core.coverage_caption(counts), 'updated_at': now}
             rendered = now
-        stats.update(coverage_image=image, coverage_stats=coverage_stats)
+            last_codes = codes
+        return dict(coverage_image=image, coverage_stats=coverage_stats)
+
+    def render(cap, buf):
+        depth, stats = core.render_depth(cap, buf, preview=core.LIVE_DEPTH)
+        stats.update(coverage())
         return depth, stats
 
+    render.coverage = coverage  # publishing does not depend on another depth preview
     return render
 
 
@@ -206,6 +219,10 @@ class Service:
         self.alignment_output = None
         self.refinement = None
         self.island_preview = None
+        self.fit_preview = None
+        self.fit_cache = tempfile.TemporaryDirectory(prefix='tribuutscan-surface-fit-')
+        self.thickness_preview = None
+        self.thickness_cache = tempfile.TemporaryDirectory(prefix='tribuutscan-thickness-')
         self.last_job_failed = False
         self.instance = secrets.token_hex(8)
         self.backend_token = secrets.token_urlsafe(32)
@@ -245,6 +262,8 @@ class Service:
                 print("Waiting for scanner work to finish…", flush=True)
         self.model_server.shutdown()
         self.model_server.server_close()
+        self.thickness_cache.cleanup()
+        self.fit_cache.cleanup()
 
     def run(self):
         try:
@@ -349,6 +368,8 @@ class Service:
                      restart_supported=True, restarting=self.restart_requested, coverage_kind='flat')
         state['distance_gauge'] = core.distance_reading(None, {}, calib.CAMERA.mode,
                                                         calib.CAMERA.law_estimate, time.monotonic())
+        from . import thickness
+        state['cad_step_available'] = thickness.freecad_backend() is not None
         state['alignment_refinement'] = self.refinement
         preview = self.island_preview
         state['mesh_islands_preview'] = ({**preview, 'result':{k:v for k,v in preview['result'].items() if k != 'mask'}}
@@ -384,7 +405,9 @@ class Service:
             if reference:
                 previews['reference'] = reference[0]
             state['reference'] = bool(reference)
-            image = app.depth.stats.get('coverage_image')
+            coverage_reader = getattr(getattr(app.depth, 'render', None), 'coverage', None)
+            coverage = coverage_reader() if coverage_reader else app.depth.stats
+            image = coverage.get('coverage_image')
             if image:
                 previews['coverage-view'] = image
             if phase == 'paused':
@@ -392,8 +415,8 @@ class Service:
             elif core.scan_view['lost']:
                 state['coverage'] = ('Tracking lost · New geometry on hold · Coverage from last tracked pose'
                                      if image else 'Tracking lost · Waiting for coverage')
-            elif app.depth.stats.get('coverage_stats'):
-                state['coverage'] = app.depth.stats['coverage_stats'].get('coverage', 'Waiting for coverage')
+            elif coverage.get('coverage_stats'):
+                state['coverage'] = coverage['coverage_stats'].get('coverage', 'Waiting for coverage')
             else:
                 state['coverage'] = 'Coverage is shown during a scan'
             if self.model.file is None:
@@ -619,7 +642,7 @@ class Service:
         executable = core.VENV_PYTHON if core.VENV_PYTHON.exists() else Path(sys.executable)
         process = subprocess.Popen(core.mesh_scope(lambda message: None) + [str(executable), '-m', module], cwd=core.REPO,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-            env={**os.environ, 'OMP_NUM_THREADS':'2', 'OPENBLAS_NUM_THREADS':'2'} if refinement_id or islands_id or spec.get('operation') == 'remove-islands' or spec.get('operation','').startswith('frame-') else None)
+            env={**os.environ, 'OMP_NUM_THREADS':'2', 'OPENBLAS_NUM_THREADS':'2'} if refinement_id or islands_id or module in ('tribuutscan.thickness', 'tribuutscan.surface_fit') or spec.get('operation') in ('remove-islands', 'smooth-region', 'thicken', 'fit-surface') or spec.get('operation','').startswith('frame-') else None)
         try:
             process.stdin.write(json.dumps(spec))
             process.stdin.close()
@@ -668,7 +691,7 @@ class Service:
         if data.get('name') is not None and data['name'] != path.name:
             raise Conflict('Another browser changed the selected scan; reload before editing')
         expected = data.get('model_version')
-        actual = f'{source.ply.stat().st_mtime_ns}-{view3d.mesh_version(source.session)}'
+        actual = view3d.saved_version(source.ply)
         if expected is not None and expected != actual:
             raise Conflict('The scan changed; reload before editing')
         return path
@@ -684,6 +707,30 @@ class Service:
             spec = dict(operation='copy', source=str(path), output=str(out), version=alignment.version(path))
             return self.saved_job('tribuutscan.edit_session', spec, out)
         operation = data.get('operation')
+        if operation == 'preview-surface-fit':
+            from . import surface_fit
+            rule = surface_fit.settings(data.get('rule'))
+            if rule['cloud_version'] != view3d.mesh_version(path/'cloud.ply'):
+                raise Conflict('The point cloud changed; select the region again')
+            job = secrets.token_hex(12)
+            output = Path(self.fit_cache.name)/'preview'
+            if output.exists():
+                shutil.rmtree(output)
+            self.fit_preview = dict(job=job, name=path.name, version=view3d.saved_version(path/'cloud.ply'))
+            self.saved_job('tribuutscan.surface_fit',dict(directory=str(path), rule=rule, output=str(output), job=job))
+            return dict(job=job)
+        if operation == 'preview-thickness':
+            from . import thickness
+            rule = thickness.settings(data.get('rule'))
+            if rule['mesh_version'] != view3d.mesh_version(path / 'mesh.ply'):
+                raise Conflict('The source mesh changed; reload before thickening')
+            job = secrets.token_hex(12)
+            output = Path(self.thickness_cache.name) / 'preview'
+            if output.exists():
+                shutil.rmtree(output)
+            self.thickness_preview = dict(job=job, name=path.name, version=view3d.saved_version(path/'cloud.ply'), mesh=rule['mesh_version'])
+            self.saved_job('tribuutscan.thickness', dict(directory=str(path), rule=rule, output=str(output), job=job))
+            return dict(job=job)
         if operation == 'preview-islands':
             rule = data.get('rule')
             islands.settings(rule)
@@ -693,11 +740,30 @@ class Service:
             job = secrets.token_hex(12)
             self.saved_job('tribuutscan.islands', dict(directory=str(path), rule=rule, mesh_version=version), islands_id=job)
             return dict(job=job)
-        if operation not in ('delete-region', 'reset-cleanup', 'undo', 'redo', 'remove-islands', 'frame-exclude', 'frame-include', 'frame-transform', 'frame-reset'):
+        if operation not in ('delete-region', 'reset-cleanup', 'undo', 'redo', 'remove-islands', 'frame-exclude', 'frame-include', 'frame-transform', 'frame-reset', 'save-region', 'remove-region', 'smooth-region', 'thicken', 'fit-surface'):
             raise ValueError('Unknown cleanup operation')
         if not (path / '.editing.json').is_file():
             raise Conflict('Create an editable copy first')
         rule = cleanup.validate(data.get('rule')) if operation == 'delete-region' else None
+        if operation == 'fit-surface':
+            from . import surface_fit
+            rule = data.get('rule')
+            validated = surface_fit.settings(rule)
+            if validated['cloud_version'] != view3d.mesh_version(path/'cloud.ply'):
+                raise Conflict('The point cloud changed; preview again')
+        if operation == 'thicken':
+            from . import thickness
+            rule = data.get('rule')
+            validated = thickness.settings(rule)
+            if validated['mesh_version'] != view3d.mesh_version(path / 'mesh.ply'):
+                raise Conflict('The source mesh changed; preview again')
+            if type(rule.get('step', False)) is not bool:
+                raise ValueError('Invalid STEP export option')
+        if operation in ('save-region', 'remove-region', 'smooth-region'):
+            from . import region_edit
+            rule = region_edit.settings(operation, data.get('rule'))
+            if operation == 'smooth-region' and rule['mesh_version'] != view3d.mesh_version(path / 'mesh.ply'):
+                raise Conflict('The mesh changed; reload before smoothing')
         if operation == 'remove-islands':
             rule = data.get('rule')
             islands.settings(rule)
@@ -841,6 +907,47 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(payload, 'application/octet-stream')
             except (ValueError, OSError, KeyError) as error:
                 return self.json(dict(error=str(error)), 400)
+        if path in ('/api/surface-fit/result', '/api/surface-fit/surface.bin', '/api/surface-fit/body.bin', '/api/surface-fit/error.bin'):
+            try:
+                values = parse_qs(urlsplit(self.path).query)
+                preview = self.service.fit_preview
+                if not preview or values.get('job') != [preview['job']]:
+                    return self.json(dict(error='Preview this surface again'),404)
+                self.service.selected_saved(dict(name=preview['name'], model_version=preview['version']))
+                output = Path(self.service.fit_cache.name)/'preview'
+                result = json.loads((output/'preview.json').read_text())
+                if result.get('job') != preview['job']:
+                    raise Conflict('Fit preview is not ready')
+                if path.endswith('result'):
+                    return self.json(result)
+                if path.endswith('error.bin'):
+                    return self.reply(view3d.pack_cloud(view3d.read_ply(output/'fitted-error.ply')), 'application/octet-stream')
+                name='fitted-body.ply' if path.endswith('body.bin') else 'fitted.ply'
+                return self.reply(view3d.pack_mesh(output/name), 'application/octet-stream')
+            except Conflict as error:
+                return self.json(dict(error=str(error)),409)
+            except (OSError,ValueError,KeyError):
+                return self.json(dict(error='Fit preview is not ready; wait or preview again'),409)
+        if path in ('/api/thickness/result' , '/api/thickness/mesh.bin'):
+            try:
+                values = parse_qs(urlsplit(self.path).query)
+                preview = self.service.thickness_preview
+                if not preview or values.get('job') != [preview['job']]:
+                    return self.json(dict(error='Preview again; this thickness preview is no longer available'), 404)
+                directory = self.service.selected_saved(dict(name=preview['name'], model_version=preview['version']))
+                if preview['mesh'] != view3d.mesh_version(directory/'mesh.ply'):
+                    raise Conflict('The source mesh changed; preview again')
+                output = Path(self.service.thickness_cache.name)/'preview'
+                result = json.loads((output/'preview.json').read_text())
+                if result.get('job') != preview['job']:
+                    raise Conflict('Preview is not ready')
+                if path.endswith('mesh.bin'):
+                    return self.reply(view3d.pack_mesh(output/'thickened.ply'), 'application/octet-stream')
+                return self.json(result)
+            except Conflict as error:
+                return self.json(dict(error=str(error)), 409)
+            except (OSError, ValueError, KeyError):
+                return self.json(dict(error='Thickness preview is not ready; wait or preview again'), 409)
         if path == '/api/islands/result':
             values = parse_qs(urlsplit(self.path).query)
             preview = self.service.island_preview
@@ -958,7 +1065,7 @@ class Handler(BaseHTTPRequestHandler):
         relative = self.path[len('/model/'):]
         parsed = urlsplit(relative)
         allowed = {'', 'index.html', 'info.json', 'coverage.png', 'cloud.bin', 'cloud.ply', 'mesh.bin', 'mesh.ply',
-                   'mesh.stl', 'handoff.stl', 'solid.bin', 'solid.ply', 'three.module.min.js', 'OrbitControls.js'}
+                   'regions.json', 'region-tools.js', 'thickness-tools.js', 'surface-fit-tools.js', 'workspace-panel.js', 'workspace-panel.css', 'fitted.bin', 'fitted-body.bin', 'fitted.step', 'fitted.json', 'fitted-body.step', 'fitted-body.stl', 'thickened.bin', 'thickened.ply', 'thickened.stl', 'thickened.step', 'mesh.stl', 'handoff.stl', 'solid.bin', 'solid.ply', 'three.module.min.js', 'OrbitControls.js'}
         if parsed.path not in allowed:
             return self.json({'error': 'Not found'}, 404)
         # No user-provided hostname or arbitrary backend path is forwarded.

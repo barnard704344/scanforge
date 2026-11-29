@@ -159,8 +159,9 @@ class Scene:
         if self.seen_frames > max(VOTE_LIMIT, self.vote_until) and self.seen_frames % VOTE_LATE_EVERY:
             return
         found = cl.support_plane(xyz_cam, self.rng, pix, shape, tries=BASE_TRIES, min_share=BASE_MIN_SHARE,
-                                 min_cm2=BASE_MIN_CM2, accept=lambda n, c: stands_on(xyz_cam, pix, shape, n, c, tracked,
-                                                                         self.prefer_piece))
+                                 min_cm2=BASE_MIN_CM2, accept=lambda n, c:
+                                 not cl.target_on_plane(xyz_cam, pix, shape, n, c, tracked)
+                                 and stands_on(xyz_cam, pix, shape, n, c, tracked, self.prefer_piece))
         if found is None:
             return
         self.votes.append(plane_to(found, cam_to_region))

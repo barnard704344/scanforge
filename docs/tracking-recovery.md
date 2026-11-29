@@ -7,12 +7,47 @@ the saved model, and smooth/symmetric views can remain ambiguous.
 
 ## What happens automatically
 
-- Local tracking and relocking try to recover near the last trusted view.
-- On the GPU path, wider recovery rotates between available object-feature,
+- For a new live take with automatic aiming, three or more markers with usable
+  depth can seed the starting subject component. This prevents an aim on the
+  background from building the first tracking model away from the marked part.
+  Explicit target clicks retain precedence. The automatic-aim setting is stored
+  with the raw recording so reprocessing uses the same startup choice.
+- Local tracking and relocking try to recover near the last trusted view. Brief
+  failures retain an immediate local retry; sustained GPU tracking loss shares
+  its CPU relock work with the wider recovery budget.
+- On the GPU path, recovery rotates between available marker-pattern, local, object-feature,
   scene-feature and shape searches. At most one wide method is selected every
   0.2 seconds of acquisition time, rather than stacking all methods on each lost
   frame. No-timestamp inputs use a frame-count cadence. Individual methods retain
   their existing geometric, marker, overlap and reachability checks.
+- The last-reference feature retry is immediate on the first failed frame.
+  Sustained loss uses the scheduled reference-view searches, avoiding a full
+  feature extraction and local CPU ICP on every rejected frame. In automatic
+  aiming, usable marker surfaces can also select the recovery source when the
+  stale pose projects the old subject region onto the background. This changes
+  the candidate surface, not the pose acceptance or confirmation requirements.
+- Marker-pattern recovery does not require a successful local tracking solve.
+  At least three markers with usable depth must uniquely match a non-collinear
+  pattern among the map's reliable markers: seen at least twice, with sightings
+  agreeing to 1.5 mm RMS, and only the 24 most-seen. Stray detections and drifted
+  duplicates are therefore never searched. Before the model check, the matched
+  markers must agree with the stored pattern (1.5 mm RMS) and spread across the
+  view (their widest triangle at least 15 mm high). The proposed pose must then
+  fit the captured GPU model, retain at least three marker correspondences and
+  agree with the independently matched pattern. Symmetric/ambiguous patterns are
+  rejected. The normal two-frame confirmation applies before fusion resumes.
+- Live takes build the relock model and shape-search features in the merge
+  process after merges, at most once per second while tracking and at once when
+  a loss starts. A lost frame uses the most recent models instead of fetching and
+  rebuilding the whole cloud itself. Reprocessing a recording without the live
+  worker keeps the synchronous, repeatable build. Live marker detection runs in
+  the frame reader beside tracking.
+- Coverage is skipped on a frame that is clearly more expensive than usual
+  (over 45 ms and 1.5 times the running average, typically a recovery search) and
+  drawn on a later one, never more than one second late. Ordinary frames keep the
+  normal four-per-second rate. While the
+  pose and volume are unchanged (lost, nothing fused), coverage reuses its last ray
+  cast and redraws only the live frame's piece.
 - Up to 16 confirmed object-feature views are retained in memory. Nearby views
   share a slot; a substantially richer feature set may replace it. Slow motion
   must move beyond an anchor's neighbourhood before creating a new one, so the
@@ -45,13 +80,19 @@ is started. Use the explicit separate-piece action only when intended.
 ## Diagnostics and validation
 
 Saved `session.json` records `recovery_searches`, `recovery_candidates`,
-`recovery_confirmed` and `recovery_rejected` when produced. Rejections include a
+`recovery_confirmed`, `recovery_rejected` and `marker_refinds` when produced.
+`marker_refinds` counts confirmed marker-pattern recoveries. Rejections include a
 pending candidate discarded at stop/save. `track.csv` identifies rolled-back
 frames as `taken back`; interrupted timestamps are recorded as
 `confirmation interrupted`. The older `relocked`/`shape_refinds` counters retain
 legacy attempt semantics and should not be read as confirmed-recovery counts.
 Reference images/descriptors and the search scheduler are held in memory, not
 added to a saved session as a new portable database.
+`marker_seeds` counts global marker seeds by verdict (`ok`, `few`,
+`no unique match`, `disagrees with pattern`, `too little spread`). Saved
+`markers.json` adds each marker's sighting scatter (`scatter_mm`) and the indices
+used for seeding (`reliable`). `coverage_reused` and `coverage_deferred` count
+the coverage shortcuts above.
 
 Automated checks cover pacing, reference diversity, GPU/CPU confirmation paths,
 rollback, saved-pose exclusion, outward status and a real CPU solve on generated

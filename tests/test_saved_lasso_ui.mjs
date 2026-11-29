@@ -6,7 +6,7 @@ const THREE=await import('../tribuutscan/web/three.module.min.js');
 const html=fs.readFileSync(new URL('../tribuutscan/web/index.html',import.meta.url),'utf8');
 const source=html.slice(html.indexOf('async function waitRenderedChange('),html.indexOf('async function runAction('))
  +html.slice(html.indexOf('async function runAction('),html.indexOf('function updateTools('))
- +html.slice(html.indexOf('async function cleanupAction('),html.indexOf("for(const button of document.querySelectorAll('[data-direction]'))"));
+ +html.slice(html.indexOf('async function cleanupAction('),html.indexOf("regionTools=installRegionTools("));
 function fixture(){
  const elements=new Map(),listeners=new Map(),capture=new Set(),messages=[];
  function element(id){if(!elements.has(id))elements.set(id,{textContent:'',disabled:false,width:200,height:200,value:'cloud',getContext:()=>({clearRect(){},beginPath(){},moveTo(){},lineTo(){},closePath(){},fill(){},stroke(){}})});return elements.get(id);}
@@ -18,7 +18,7 @@ function fixture(){
  const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.BufferAttribute(xyz,3));
  const context={THREE,console,setTimeout,Date,Promise,canvas,camera,points:new THREE.Points(geometry,new THREE.PointsMaterial()),
   data:{n:3,xyz},lastInfo:{name:'source-scan',version:'v1',phase:'done',editing:{}},renderedModel:{name:'source-scan',version:'v1'},
-  controls:{enabled:true,enableDamping:true,update(){}},busy:false,lasso:false,lassoPointer:null,selectedRegion:null,stroke:[],selectionKeep:null,selectionCount:0,deletePreview:null,desiredMesh:true,cloudKey:'v1',
+  regionTools:null,thicknessTools:null,surfaceFitTools:null,controls:{enabled:true,enableDamping:true,update(){}},busy:false,lasso:false,lassoPointer:null,selectedRegion:null,stroke:[],selectionKeep:null,selectionCount:0,deletePreview:null,desiredMesh:true,cloudKey:'v1',
   $:element,clearIslandPreview(){},colours:()=>new Float32Array(9),updateTools(){},showWhich(){},status(message,error=false){messages.push({message,error});},
   closeCrop(){context.cropPreviewClosed=true;},editable:async()=>{},host:async()=>({revision:1,instance:'test'}),savedCommand:async()=>{},waitJob:async()=>'',window:{addEventListener(){}},messages};
  vm.createContext(context);vm.runInContext(source,context);

@@ -86,6 +86,7 @@ class Tracker:
         self.rect = None  # the ray cast's pixels (source)
         self.ref = None  # the pose (mm) the last ray cast was made from
         self.unpacked_frame = None  # the frame whose bytes the engine unpacked last (its depth is on the GPU)
+        self.track_step = 2 if size[0] >= 1024 else 1  # pose estimation grid; fusion and coverage stay native
 
     def source(self, frame, pix, step, near_mm=None):
         """This frame's piece (pixels `pix`, sampled every `step`-th each way) as the maps to track; with
@@ -122,7 +123,8 @@ class Tracker:
         e = self.engine
         ref = self.ref = gpu.pose_mm(init)
         t0 = time.perf_counter()
-        e.raycast(ref, normal_px=MODEL_NORMAL_PX, rect=self.rect)
+        e.raycast(ref, normal_px=MODEL_NORMAL_PX, rect=self.rect,
+                  pixel_step=self.track_step, sample_grid=self.track_step > 1)
         e.sync()
         t1 = time.perf_counter()
         self.timing["raycast"] += t1 - t0
@@ -134,10 +136,12 @@ class Tracker:
         t, w_prior, last = init.copy(), track.prior_weights(prior), None
         fx, fy = self.K[0, 0], self.K[1, 1]
         for level, ((voxel, reach), stride, iters) in enumerate(zip(LEVELS, STRIDES, ITERATIONS)):
+            stride = max(stride, self.track_step)
             sigmas = track.MARKER_GATE_SIGMAS[0] if level < len(LEVELS) - 1 else track.MARKER_GATE_SIGMAS[1]
             area = stride ** 2 / (fx * fy * (voxel * 1000) ** 2)
             for _ in range(iters):
-                s = e.icp(gpu.pose_mm(t), ref, c, area=area, reach_mm=reach * 1000, stride=stride, base=plane)
+                s = e.icp(gpu.pose_mm(t), ref, c, area=area, reach_mm=reach * 1000, stride=stride, base=plane,
+                          model_step=self.track_step)
                 self.passes += 1
                 if s[31] < 10:
                     self.timing["icp"] += time.perf_counter() - t1
@@ -155,26 +159,56 @@ class Tracker:
         self.timing["icp"] += time.perf_counter() - t1
         return t, summary(last, radius_mm)
 
-    def preview(self, base=None, min_weight=4.0):
+    def preview(self, base=None, min_weight=4.0, observations=False):
         """The live view of the frame just solved (gpu_wgpu.Engine.preview: its piece against the model as
         ray cast for it), uint8 at 1/PREVIEW_STEP; `base` as solve's. None before any solve."""
         if self.ref is None:
             return None
         t0 = time.perf_counter()
         plane = (0.0, 0.0, 0.0, 1.0) if base is None else (*base[0], base[1])
-        out = self.engine.preview(self.ref, plane, min_weight, PREVIEW_STEP)
+        out = self.engine.preview(self.ref, plane, min_weight, PREVIEW_STEP, observations=observations)
         self.timing["preview"] += time.perf_counter() - t0
         return out
 
-    def ghost(self, pose, base=None, min_weight=4.0):
+    def ghost(self, pose, base=None, min_weight=4.0, observations=False):
         """The live view from `pose` (camera -> world, metres): the volume ray cast over the whole view, not only
         the piece's window, with the frame source() was last given in orange where the model has nothing
         (preview's codes). While tracking is lost, from the last good pose: the scan so far where it was."""
         t0 = time.perf_counter()
         self.ref = gpu.pose_mm(pose)
-        self.engine.raycast(self.ref, normal_px=MODEL_NORMAL_PX, rect=None)
+        # Coverage already emits one classified cell per PREVIEW_STEP square.
+        # Stop after its first non-base model hit; tracking maps stay full resolution.
+        self.engine.raycast(self.ref, normal_px=MODEL_NORMAL_PX, rect=None,
+                            pixel_step=PREVIEW_STEP if not MODEL_NORMAL_PX else 1,
+                            base=None if base is None else (*base[0], base[1]))
         self.timing["raycast"] += time.perf_counter() - t0
-        return self.preview(base, min_weight)
+        return self.preview(base, min_weight, observations=observations)
+
+    def coverage(self, pose, base=None, min_weight=4.0, reuse=False):
+        """Native coverage classes and observation strength in one GPU pass/readback. reuse: the pose and the
+        volume are those of the last coverage call, so its ray cast (kept apart from tracking's) is read again
+        and only the live frame's piece is new: no whole-view ray cast while tracking is lost."""
+        engine = self.engine
+        if reuse and getattr(self, "coverage_kept", False) and hasattr(engine, "keep_coverage"):
+            t0 = time.perf_counter()
+            self.ref = gpu.pose_mm(pose)
+            plane = (0.0, 0.0, 0.0, 1.0) if base is None else (*base[0], base[1])
+            out = engine.preview(self.ref, plane, min_weight, PREVIEW_STEP, observations='both', kept=True)
+            self.timing["preview"] += time.perf_counter() - t0
+            return out
+        out = self.ghost(pose, base, min_weight, observations='both')
+        if hasattr(engine, "keep_coverage"):
+            engine.keep_coverage()
+            self.coverage_kept = True
+        return out
+
+    def observation_preview(self, base=None, min_weight=4.0):
+        """Observation strength relative to the sufficient-coverage threshold, independent of facing."""
+        plane = (0., 0., 0., 1.) if base is None else (*base[0], base[1])
+        start = time.perf_counter()
+        out = self.engine.preview(self.ref, plane, min_weight, PREVIEW_STEP, observations=True)
+        self.timing['preview'] += time.perf_counter() - start
+        return out
 
     def fuse(self, frame, labels, pose_m):
         """Fuse a merged frame (its 1/8 labels; pose camera -> world, metres) into the volume."""
@@ -199,6 +233,7 @@ class Tracker:
         layout.dims = old.dims.copy()  # (the lattice can round one brick either way: the buffers keep their size)
         self.engine.reset(layout)
         self.ref, self.rect = None, None
+        self.coverage_kept = False
 
     def close(self):
         self.engine.close()

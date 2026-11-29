@@ -23,6 +23,91 @@ def test_search_budget_rotates_available_methods_and_caps_timestamp_and_frame_ca
     assert sum(method is not None for method in tries)==5
 
 
+def test_marker_recovery_gets_a_turn_without_starving_other_methods():
+    budget = SearchBudget()
+    methods = {'markers', 'object features', 'scene features', 'shape'}
+    assert [budget.choose(1. + i * .2, i, methods) for i in range(8)] == [
+        'markers', 'object features', 'scene features', 'shape'] * 2
+
+
+def test_fast_grid_failure_gets_a_native_retry_and_restores_grid_even_on_error():
+    with scanner() as s:
+        s.gpu.track_step = 2; s.lost_run = 0; s.last_t = 1.9
+        step = np.eye(4); step[0, 3] = .004
+        s.gpu_step.side_effect = [(step, {'markers_used': 0}), (step, {'markers_used': 0})]
+        s.accepted.side_effect = [False, True]
+        s.relock = Mock()
+        assert not s.feed({'t': 2.})
+        assert s.gpu_step.call_count == 2 and s.gpu.track_step == 2
+        assert s.stats['full_resolution_retries'] == 1 and s.stats['tracking']
+        s.relock.assert_not_called()
+    with scanner() as s:
+        s.gpu.track_step = 2; s.lost_run = 0
+        s.accepted.return_value = False
+        s.gpu_step.side_effect = [(np.eye(4), {'markers_used': 0}), RuntimeError('test failure')]
+        try:
+            s.feed({'t': 2.})
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError('expected native solve failure')
+        assert s.gpu.track_step == 2
+
+
+def test_marker_pattern_recovers_without_a_valid_motion_prediction_and_checks_the_model():
+    from tribuutscan.markermap import MarkerMap, apply
+    world = np.array([[-40., -20., 300.], [35., -25., 302.], [-25., 40., 297.], [50., 30., 304.]])
+    pose = np.eye(4); pose[0, 3] = .040
+    current = apply(np.linalg.inv(pose), world)
+    good = dict(fitness=.85, rmse_mm=.4, degeneracy=0., markers_used=4, marker_rmse_mm=.3)
+    s = cl.Scanner(track_with='joint', mode='free', log=lambda *_: None)
+    try:
+        s.gpu = Mock(); s.stats.update(merged=3, frames=10); s.last_t = 1.
+        s.marker_map = MarkerMap()
+        s.marker_map.add(world, np.eye(4))
+        s.gpu_step = Mock(return_value=(pose, good))
+        # A single observation cannot become a global recovery reference.
+        assert not s.refind_markers(current, current, 2.)
+        s.gpu_step.assert_not_called()
+        s.marker_map.add(world, np.eye(4))
+        assert s.refind_markers(current, current, 2.)
+        assert np.allclose(s.pose, pose) and s.cue['markers'] == 4
+        # A unique pattern still needs enough model overlap and marker support.
+        for bad in [dict(good, fitness=.4), dict(good, markers_used=2),
+                    dict(good, marker_rmse_mm=3.), dict(good, rmse_mm=10.)]:
+            s.pose = np.eye(4)
+            s.gpu_step.return_value = (pose, bad)
+            assert not s.refind_markers(current, current, 2.)
+            assert np.array_equal(s.pose, np.eye(4))
+        # Reject a model solve that drifts away from the independently matched pattern.
+        drift = pose.copy(); drift[1, 3] += .012
+        s.gpu_step.return_value = (drift, good)
+        assert not s.refind_markers(current, current, 2.)
+    finally:
+        s.gpu = None; s.discard()
+
+
+def test_failed_tracking_tries_marker_pattern_then_quarantines_recovery_frames():
+    with scanner() as s:
+        markers = np.array([[-40., -20., 300.], [35., -25., 302.], [-25., 40., 297.], [50., 30., 304.]])
+        s.marker_map.add(markers, np.eye(4)); s.marker_map.add(markers, np.eye(4))
+        s.frame_markers.return_value = markers
+        s.accepted.return_value = False
+        s.likeness = Mock(return_value='object'); s.relock = Mock(return_value=False)
+        s.refind_markers = Mock(return_value=True)
+        s.marker_check = Mock(return_value=None)
+        assert not s.feed({'t': 2.})
+        s.refind_markers.assert_called_once()
+        assert s.cue['recovery_method'] == 're-found by markers'
+        assert s.unconfirmed is not None and s.gpu_fused == 0
+        assert not s.frame_poses()
+        s.accepted.return_value = True
+        for i in range(cl.REFIND_HOLD):
+            assert not s.feed({'t': 2.03 + i * .03})
+        assert s.unconfirmed is None and s.stats['marker_refinds'] == 1
+        assert s.gpu_fused == 0
+
+
 @contextmanager
 def scanner(cpu=False):
     from test_cloud import lump
@@ -119,7 +204,7 @@ def test_progress_reports_recovery_only_after_confirmation_not_first_candidate()
     assert progress.status(now=1.06)['recovered']
 
 
-def test_wide_searches_are_paced_one_at_a_time_and_local_relock_does_not_spend_budget():
+def test_gpu_local_and_wide_recovery_share_a_budget_instead_of_stacking_on_every_loss():
     with scanner() as s:
         s.accepted.return_value=False;s.likeness=Mock(return_value='object')
         s.features=Mock();s.orb='keyframe';s.orb_guess=Mock(return_value=(None,None))
@@ -127,16 +212,17 @@ def test_wide_searches_are_paced_one_at_a_time_and_local_relock_does_not_spend_b
         s.relock=Mock(return_value=False)
         s.refind_object_features=Mock(return_value=None)
         s.refind_anywhere=Mock(return_value=False);s.refind_shape=Mock(return_value=False)
-        for t in [2.,2.03,2.21,2.24,2.42]:
+        for t in [2.,2.03,2.21,2.24,2.42,2.45,2.63]:
             assert not s.feed({'t':t})
         assert s.refind_object_features.call_count==1
         assert s.refind_anywhere.call_count==1 and s.refind_shape.call_count==1
-        assert s.stats['recovery_searches']==3 and s.gpu_fused==0
+        assert s.relock.call_count==1 and s.orb_guess.call_count==0
+        assert s.stats['recovery_searches']==4 and s.gpu_fused==0
     with scanner() as s:
         s.accepted.return_value=False;s.likeness=Mock(return_value='object')
         s.relock=Mock(return_value=True)
         assert not s.feed({'t':2.})
-        assert s.unconfirmed is not None and not s.stats.get('recovery_searches')
+        assert s.unconfirmed is not None and s.stats['recovery_searches']==1
 
 
 def test_real_cpu_solve_recovers_a_synthetic_view_after_depth_loss_without_early_merge():

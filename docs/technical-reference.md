@@ -66,6 +66,16 @@ allocation/integration, raycasting, ICP reductions and marching cubes. The small
 pose solve and parts of orchestration/recovery remain CPU work. Capture, recording,
 I/O and process coordination are not a fully GPU-resident pipeline.
 
+For depth images at least 1024 pixels wide, pose estimation raycasts an aligned
+two-pixel lattice. ICP interpolates only continuous neighbouring model samples;
+holes and surface discontinuities fall back to the nearest lattice sample and
+the existing validity checks. A first
+tracking failure is checked again at native resolution before recovery starts.
+Fusion, saved raw depth and the captured-surface coverage image retain their
+native sampling. Coverage classes and observation strength share one GPU pass
+and readback. These changes reduce work; they do not establish sustained
+20–30 tracking fps on every GPU or guarantee recovery from missing depth.
+
 WebGPU offers vendor-neutral backends, but the overall USB application is not a
 tested Windows/macOS scanner port. A working driver/adapter is required. CPU
 fallbacks use Open3D and, where available, software WebGPU. Use `--force-cpu` to
@@ -85,7 +95,10 @@ All captures and local state live beneath the checkout's ignored `captures/`.
 | `*-aligned-*-scan/alignment.json` | Sources, source versions and rigid transform for a new combined full session |
 | `*-edit-*-scan/.editing.json` | Editing-copy identity and history state; original capture remains separate |
 | `*-edit-*-scan/.edit-history/` | Persistent snapshots: six states, allowing up to five undo steps |
-| `cleanup.json` | Lasso-through deletion rules, used when rebuilding point and mesh output |
+| `fitted.step`, `fitted.ply`, `fitted-error.ply`, `fitted-body.*`, `fitted.json` | Fitted CAD patch, optional smooth cutting solid, sampled errors and model/report |
+| `thickened.ply`, `.stl`, `.step`, `.json` | Source-bound cutting shell, optional faceted CAD solid and validation report |
+| `regions.json` | Named geometric selections; independent of deletion policy |
+| `cleanup.json` | Lasso, brush and primitive deletion rules, used when rebuilding point and mesh output |
 | `*-rec/` | Raw recording and metadata; retain with the scan that references it |
 | `mesh.ply` | Coloured scanned surface, in metres |
 | `mesh.stl` | STL export in millimetres; may be an open surface if solid closure fails |

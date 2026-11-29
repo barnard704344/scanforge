@@ -243,7 +243,7 @@ def test_gpu_frame_preparation_is_fusions():
         d_cpu, c_cpu = pin(d_cpu), pin(c_cpu)
         layout = gpu.Layout([-150, -100, 100], [150, 100, 400])
         for kind in kinds():
-            e = wgpu_engine_or_none(kind).Engine(layout, pin.K, (w, h), kind, 350)
+            e = wgpu_engine_or_none(kind).Engine(layout, pin.K, (w, h), kind, 350, timestamps=False)
             e.set_camera(calib.CAMERA, pin.index)
             assert e.fuse_frame(frame, labels, np.eye(4))
             d_gpu, c_gpu = e.prepared()
@@ -324,20 +324,21 @@ def test_the_tracking_source_and_icp_options_are_the_references():
         base = (0.0, -0.2, -0.98, 0.98 * 290.0)  # n . q + c > 0: the part nearer than ~290 mm
         options = dict(area=4 / (150.0 * 150.0 * 4.0), reach_mm=6.0, stride=2, base=base)
         for kind in kinds():
-            e = wgpu_engine_or_none(kind).Engine(layout, pin.K, (w, h), kind, 350)
+            e = wgpu_engine_or_none(kind).Engine(layout, pin.K, (w, h), kind, 350, timestamps=False)
             e.set_camera(cam, pin.index)  # no colour model: grey
             e.fuse(pin(np.where(raw > 0, cam.depth_mm(np.maximum(raw, 1)), 0.0)), np.zeros((h, w, 3)), np.eye(4))
-            e.raycast(np.eye(4))
-            mv, mn = e.model_maps()
-            e.track_source(raw, keep, 2, normal_step=2)
-            vm, nm = e.frame_maps()
-            assert (vm[..., 3] > 0).sum() > 1500 and np.abs(vm - vref).max() < 1e-3 and np.abs(nm - nref).max() < 1e-4
-            sums = e.icp(pose, np.eye(4), (0, 0, 250), **options)
-            want = gpu.icp_sums(vref, nref, pose, mv.astype(float), mn.astype(float), np.eye(4), pin.K, (0, 0, 250),
-                                **options)
-            assert want[27] > 300 and want[31] < want[30]  # pairs, some beyond the base or out of reach
-            assert abs(sums[27] - want[27]) <= 2 and abs(sums[31] - want[31]) <= 2 and sums[30] == want[30]
-            assert np.abs(sums - want).max() < 1e-3 * np.abs(want[:27]).max()
+            for model_step in (1, 2):
+                e.raycast(np.eye(4), pixel_step=model_step, sample_grid=model_step > 1)
+                mv, mn = e.model_maps()
+                e.track_source(raw, keep, 2, normal_step=2)
+                vm, nm = e.frame_maps()
+                assert (vm[..., 3] > 0).sum() > 1500 and np.abs(vm - vref).max() < 1e-3 and np.abs(nm - nref).max() < 1e-4
+                sums = e.icp(pose, np.eye(4), (0, 0, 250), model_step=model_step, **options)
+                want = gpu.icp_sums(vref, nref, pose, mv.astype(float), mn.astype(float), np.eye(4), pin.K, (0, 0, 250),
+                                    model_step=model_step, **options)
+                assert want[27] > 300 and want[31] < want[30]  # pairs, some beyond the base or out of reach
+                assert abs(sums[27] - want[27]) <= 2 and abs(sums[31] - want[31]) <= 2 and sums[30] == want[30]
+                assert np.abs(sums - want).max() < 1e-3 * np.abs(want[:27]).max()
             e.track_source(raw, keep, 2, normal_step=2, blur_px=1, blur_mm=1.0)  # the same-surface mean
             blurred = e.frame_maps()[0][..., 3]
             assert np.abs(e.frame_maps()[0][..., 2] - blur(depth, 1, 1.0)).max() < 1e-3 and (blurred > 0).sum() > 1500

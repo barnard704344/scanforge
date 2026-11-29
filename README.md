@@ -17,9 +17,13 @@ claims and upstream development notes are not instructions for the current UI.
 | Install, connect a phone and capture a scan | [User guide](docs/user-guide.md) |
 | Tour the browser workspace, tabs and phone pairing | [Web UI tour](docs/web-ui.md) |
 | Find, name and organise scans and related versions | [Scan Library](docs/scan-library.md) |
+| Use the CAD-style saved-workspace tool palette | [Control panel](docs/saved-controls.md) |
 | Inspect, clean up, mesh and export saved scans | [Saved workspace](docs/saved-workspace.md) |
 | Inspect, exclude and manually realign accepted frame ranges | [Frame editor](docs/frame-editor.md) |
+| Paint selections, cut regions and smooth locally | [Local cleanup](docs/local-cleanup.md) |
 | Preview and remove floating surface components | [Mesh cleanup](docs/mesh-cleanup.md) |
+| Fit selected scan regions into smooth CAD surfaces and solids | [Surface fitting](docs/surface-fitting.md) |
+| Thicken an open scan into an STL/STEP cutting tool | [Cutting shells](docs/cutting-shell.md) |
 | Download a surface in millimetres for CAD | [STL export](docs/cad-handoff.md) |
 | Manually align two saved free-object scans | [Saved-scan alignment](docs/alignment.md) |
 | Understand recovery and test loss/reacquisition | [Tracking recovery](docs/tracking-recovery.md) |

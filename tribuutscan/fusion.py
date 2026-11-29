@@ -204,7 +204,9 @@ def open_engine(K, size, voxel_mm, trunc_voxels, far_mm, bounds=None, log=print)
             kind = "cpu" if choice == "cpu" else "gpu"
             if kind in gpu_wgpu.adapters():
                 layout = gpu.Layout(*bounds, voxel_mm=voxel_mm, trunc_voxels=trunc_voxels)
-                engine = gpu_wgpu.Engine(layout, K, size, kind, far_mm)
+                # Profiling queries are opt-in diagnostics, not part of capture
+                # or export. Per-pass timestamp readback can stall some drivers.
+                engine = gpu_wgpu.Engine(layout, K, size, kind, far_mm, timestamps=False)
                 engine.name = f"{engine.name} ({engine.device_name})"
                 return engine
         except Exception as e:  # no WebGPU here, no usable adapter, a volume too big: the CPU engine does it

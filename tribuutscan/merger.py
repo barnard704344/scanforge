@@ -10,10 +10,16 @@ Messages in:  ("merge", frame, index, pose, pix, step, orb, depth mode) with orb
               mask pixels); the depth mode is calib.CAMERA's when it was sent (a replay switches to the
               recording's mode only as its frames are read: with the mode of the process's start, long-range
               frames were merged on the close-range law and tracking fell apart after its first loss)
-              | ("points", min_seen) | ("coverage", epoch) | ("state",) | ("quit",)
+              | ("points", min_seen) | ("coverage", epoch) | ("recovery", epoch, base, above_mm) | ("state",)
+              | ("quit",)
 Replies:      ("ready",) once started | ("merged", index, cubes seen MIN_SEEN times, raw points, markers or [],
               orb slot or None, ORB features or None) | ("points", (xyz, rgb, seen)) | ("state", cloud arrays,
-              merged_data) | ("coverage", epoch, (xyz, seen))
+              merged_data) | ("coverage", epoch, (xyz, seen)) | ("recovery", epoch, models)
+
+Recovery models (recovery_models) are built here, beside tracking, from the cloud as merged so far: the
+relock levels and the shape features that cloud.Scanner otherwise built inside the first lost frame
+(~120 ms to fetch the model, ~40 ms per Open3D level set, ~45 ms of FPFH: the 0.4-0.9 s stalls of a
+recovering frame). They travel as arrays (Open3D clouds do not pickle) and are rebuilt on use.
 """
 import multiprocessing
 import queue
@@ -23,6 +29,31 @@ import numpy as np
 
 CLOUD_ARRAYS = ("keys", "xyz", "rgb", "n", "nrm", "seen")
 READY_S = 60.0  # the process must report itself started within this
+
+
+def recovery_models(cloud, base, above_mm):
+    """{"levels": [(points m, normals)] per fuse.ICP_LEVELS or None, "shape": (points m, normals, FPFH
+    (33, n)) or None} of `cloud`'s object (above `base` (n, c) by above_mm, when given): what relock (min_seen
+    1) and the shape search (min_seen 2) match against."""
+    import numpy as np
+    from . import fuse, session
+
+    def model(min_seen):
+        xyz = cloud.points(min_seen)[0]
+        if base is not None and len(xyz):
+            n, c = base
+            xyz = xyz[xyz @ np.asarray(n) + c > above_mm]
+        return xyz
+
+    out = {"levels": None, "shape": None}
+    xyz = model(1)
+    if len(xyz) >= 500:
+        out["levels"] = [(np.asarray(c.points), np.asarray(c.normals)) for c in fuse.levels(xyz / 1000)]
+    xyz = model(2)
+    if len(xyz) >= 200:
+        pcd, feature = session.shape_features(xyz)
+        out["shape"] = (np.asarray(pcd.points), np.asarray(pcd.normals), np.asarray(feature.data))
+    return out
 
 
 def run(jobs, replies, point_mm, stride, clean, spec, mode):
@@ -65,6 +96,9 @@ def run(jobs, replies, point_mm, stride, clean, spec, mode):
             replies.put(("points", cloud.points(msg[1])))
         elif kind == "coverage":
             replies.put(("coverage", msg[1], coverage_preview.cloud_candidates(cloud)))
+        elif kind == "recovery":
+            _, epoch, base, above_mm = msg
+            replies.put(("recovery", epoch, recovery_models(cloud, base, above_mm)))
         elif kind == "reset":  # a new scan piece: its own cloud (the merged frames' points stay for the join)
             cloud = cl.VoxelCloud(point_mm)
         elif kind == "state":
@@ -97,6 +131,8 @@ class MergeProcess:
         self.on_merged, self.sent, self.done = on_merged, 0, 0
         self.points_cache, self.points_asked = None, False  # latest snapshot (for the 3D page), one asked for
         self.coverage_cache, self.coverage_wanted, self.coverage_epoch, self.coverage_serial = None, False, 0, 0
+        # (the scanner's merged count it covers, models); the count of the one asked for, or None
+        self.recovery_cache, self.recovery_wanted = None, None
         try:  # started for real (imports, the camera) before any merge is sent: else the thread merges
             self.replies.get(timeout=READY_S)
         except queue.Empty:
@@ -136,6 +172,10 @@ class MergeProcess:
                 self.coverage_cache = reply[2]
                 self.coverage_serial += 1
                 self.coverage_wanted = False
+            elif reply[0] == "recovery":
+                if reply[1] == self.coverage_epoch:  # (a new piece's reset makes older models another world's)
+                    self.recovery_cache = (self.recovery_wanted, reply[2])
+                self.recovery_wanted = None
             elif reply[0] == "state" and wait_for == "state":
                 return reply[1], reply[2]
 
@@ -144,6 +184,7 @@ class MergeProcess:
         self.jobs.put(("reset",))
         self.points_cache = None
         self.coverage_cache, self.coverage_wanted = None, False
+        self.recovery_cache = None
         self.coverage_epoch += 1
 
     def sync(self):
@@ -171,6 +212,16 @@ class MergeProcess:
             return False
         self.jobs.put(("coverage", self.coverage_epoch))
         self.coverage_wanted = True
+        return True
+
+    def ask_recovery(self, base, above_mm, merged):
+        """Ask for recovery_models of the cloud after every job sent so far (`merged`: the scanner's count of
+        them), without waiting; not while one is on its way. They land in recovery_cache at a later poll."""
+        if self.recovery_wanted is not None:
+            return False
+        base = None if base is None else (tuple(float(v) for v in base[0]), float(base[1]))
+        self.jobs.put(("recovery", self.coverage_epoch, base, float(above_mm)))
+        self.recovery_wanted = int(merged)
         return True
 
     def state(self):

@@ -27,7 +27,7 @@ def test_paused_camera_uses_existing_coverage_codes_and_does_not_change_tracking
     assert np.array_equal(source.scanner.pose,np.eye(4))
     assert tracker.ref is reference
     assert np.array_equal(codes,np.array([[0,1,80,200],[0,1,80,200]],np.uint8))
-    assert rotated != front  # sensor-only pink pixels do not rotate with the captured surface
+    assert rotated == front  # fixture codes are identical; sensor-only pixels stay hidden in both views
     source.phase='scanning'
     try:source.coverage_image(.5,.2,1.5)
     except ValueError as error:assert 'Pause' in str(error)
@@ -103,7 +103,9 @@ def test_the_reader_decodes_every_4th_pixel_beside_tracking_and_keeps_the_order(
     for g, c in zip(got, sent):
         if c[0] == "frame":
             full = decode_depth(c[3], fr.W, fr.H, c[4])
-            assert g[:-2] == c and (g[-2] == full[::4, ::4]).all() and g[-1] is None  # (no garbled rows)
+            # (*command, strided depth, cleared rows (none garbled), markers found beside tracking: none in
+            # these placeholder colour bytes, so the tracker looks itself)
+            assert g[:-3] == c and (g[-3] == full[::4, ::4]).all() and g[-2] is None and g[-1] is None
         else:
             assert g == c
 
@@ -145,7 +147,18 @@ def test_stop_makes_the_mesh_after_optimise():
                         return rest
 
             reply("ready")
-            commands.put(("start", "small", Path(tmp) / "scan", True, None, calib.CAMERA.mode, True))
+            # Preparation can be cancelled without creating or accepting a take.
+            commands.put(('prepare', 41, 'small', calib.CAMERA.mode, 'still', True, [0., 0., 260.]))
+            assert reply('prepared') == [41]
+            commands.put(('unprepare', 41))
+            commands.put(('prepare', 42, 'small', calib.CAMERA.mode, 'still', True, [0., 0., 260.]))
+            assert reply('prepared') == [42]
+            commands.put(("start", "small", Path(tmp) / "scan", True, None, calib.CAMERA.mode, True,
+                          {'preparation': 41}))
+            assert 'expired' in reply('start_failed')[0]
+            assert not (Path(tmp) / 'scan').exists()
+            commands.put(("start", "small", Path(tmp) / "scan", True, None, calib.CAMERA.mode, True,
+                          {'preparation': 42, 'capture': {'automatic_aim': True}}))
             frames = 0
             for bufs in fr.read_raw(rec):
                 frame = ("frame", bufs["color"], None, bufs["depth"], bufs["bytesperline"], bufs["t"])

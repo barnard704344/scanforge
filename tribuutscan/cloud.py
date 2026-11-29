@@ -33,9 +33,16 @@ from . import prep
 from .calib import CAMERA, CLOSE
 from .mesh_exports import retire as retire_mesh
 from .recovery import SearchBudget
+from .markermap import TRUSTED as MARKER_TRUSTED
 from .image import yuyv_pixels, yuyv_to_rgb
 
-PRESETS_MM = {"small": 0.5, "medium": 1.0, "large": 2.0}  # point distance; depth noise ~1 mm (estimate)
+PRESETS_MM = {"detail": 0.25, "small": 0.5, "medium": 1.0, "large": 2.0}  # spacing, not sensor accuracy
+COVERAGE_INTERVAL_S = 0.25  # full-volume preview after fusion, independent of ICP's cropped matching maps
+RECOVERY_MODEL_EVERY_S = 1.0  # live: recovery models rebuilt in the merge process at most this often while tracking
+COVERAGE_BUDGET_S = 0.045  # a frame whose tracking took this long, and COVERAGE_OVER_USUAL times the usual frame,
+COVERAGE_OVER_USUAL = 1.5  # (a recovery search, a re-check) leaves its coverage to the next one
+COVERAGE_AVG_RATE = 0.1
+COVERAGE_MAX_DEFER_S = 1.0  # ... but coverage is never older than this (frame time)
 PIXEL_MM = 0.25  # a depth pixel spans ~0.23 mm at 25 cm (estimate); frames are thinned to ~1 point per cube
 MIN_SEEN = 3  # frames a cube must be seen in to be kept
 NORMAL_BLOCK_MM = 2.0  # normals are fitted over 3x3x3 blocks of this size (6 mm)
@@ -363,13 +370,64 @@ STEPS_26 = np.array([(dx << 42) + (dy << 21) + dz for dx in (-1, 0, 1) for dy in
 
 
 def centre_piece(xyz, pix, shape, at=None):
-    """Mask of the points connected (through CLUSTER_CELL_MM cells) to the point nearest the image centre,
-    or nearest depth pixel `at` (u, v): where the viewer's aim put the object (a click, or the piece it followed)."""
+    """Nearest substantial connected component near the image centre, or the
+    component at explicit depth pixel `at` (u, v), without substituting neighbours.
+    Connectivity uses CLUSTER_CELL_MM cells; manual picks need depth within 24 px.
+    """
     h, w = shape
     u, v = (w / 2, h / 2) if at is None else at
-    seeds = np.zeros(len(xyz), bool)
-    seeds[np.argmin(np.hypot(pix[:, 0] - u, pix[:, 1] - v))] = True
-    return connected_piece(xyz, seeds)
+    empty = np.zeros(len(xyz), bool)
+    distance = np.hypot(pix[:, 0] - u, pix[:, 1] - v)
+    # A manual pick must have depth there. Automatic aiming may look a little
+    # around the centre, skipping isolated speckles rather than tracking them.
+    radius = 24 if at is not None else min(h, w) * 0.25
+    candidates = np.flatnonzero(distance <= radius)
+    candidates = candidates[np.argsort(distance[candidates])]
+    visited = empty.copy()
+    pieces = []
+    for _ in range(16):
+        candidates = candidates[~visited[candidates]]
+        if not len(candidates):
+            break
+        seeds = empty.copy()
+        seeds[candidates[0]] = True
+        piece = connected_piece(xyz, seeds)
+        if at is not None:
+            return piece
+        pieces.append((int(piece.sum()), piece, float(np.median(xyz[piece, 2]))))
+        visited |= piece
+    # Several fragments can lie almost equally close to the aim. A nearest
+    # 39-point rim must not seed the model when the 3,500-point body is beside it.
+    # Keep the nearest substantial component, within the same bounded aim area.
+    anchor = next((z for size, _, z in pieces if size >= 32), None)
+    if anchor is None:
+        return empty
+    # Compare support at the target's depth, not against a large distant wall.
+    pieces = [(size, piece) for size, piece, z in pieces if abs(z - anchor) <= 0.35 * anchor]
+    minimum = max(32, max((size for size, _ in pieces), default=0) / 4)
+    for size, piece in pieces:
+        if size >= minimum:
+            return piece
+    return empty
+
+
+def target_on_plane(xyz, pix, shape, n, c, seeds=None, at=None):
+    """Reject a newly inferred base that would erase the actual tracking target.
+
+    Established base planes are handled separately; this only guards new guesses.
+    Use the tracked region when available, otherwise real depth near the aim.
+    """
+    if seeds is not None and np.count_nonzero(seeds) >= MIN_SEEDS:
+        target = xyz[seeds]
+    else:
+        h, w = shape
+        u, v = (w / 2, h / 2) if at is None else at
+        distance = np.hypot(pix[:, 0] - u, pix[:, 1] - v)
+        near = distance <= 12
+        if near.sum() < 4:
+            return False
+        target = xyz[near]
+    return np.mean(np.abs(target @ n + c) < PLANE_TOL_MM) > 0.7
 
 
 def connected_piece(xyz, seeds, cell_mm=CLUSTER_CELL_MM):
@@ -389,6 +447,23 @@ def connected_piece(xyz, seeds, cell_mm=CLUSTER_CELL_MM):
     return piece[inv]
 
 
+def marker_start_seeds(xyz, marker_pts):
+    """Seed automatic startup only when three depth-backed dots lie on measured surfaces.
+
+    A centre pixel on the desk must not initialise a background model while the
+    subject's stickers are on a separate foreground component. Explicit user
+    picks bypass this automatic choice.
+    """
+    if len(marker_pts) < MARKER_CHECK_MIN or not len(xyz):
+        return None
+    near = sum((xyz[:, None, k] - marker_pts[None, :, k]) ** 2 for k in range(3)) <= 8. ** 2
+    supported = near.sum(0) >= 3
+    if np.count_nonzero(supported) < MARKER_CHECK_MIN:
+        return None
+    seeds = near[:, supported].any(1)
+    return seeds if np.count_nonzero(seeds) >= MIN_SEEDS else None
+
+
 def isolate_mask(xyz, pix, shape, rng, seeds=None, known=None, plane=None, at=None):
     """Mask of the object's points (support plane dropped, piece at the centre kept), and that plane
     ((n, c), or None). With `seeds` (bool mask: where the object should be, scene.Scene.core), the piece
@@ -400,7 +475,8 @@ def isolate_mask(xyz, pix, shape, rng, seeds=None, known=None, plane=None, at=No
     piece is taken at instead of the centre (centre_piece)."""
     keep = np.ones(len(xyz), bool)
     if plane is None:
-        plane = support_plane(xyz, rng, pix, shape)
+        plane = support_plane(xyz, rng, pix, shape,
+                              accept=lambda n, c: not target_on_plane(xyz, pix, shape, n, c, seeds, at))
     cut = plane if plane is not None or known is None else known()
     if cut is not None:
         keep = np.abs(xyz @ cut[0] + cut[1]) >= PLANE_TOL_MM
@@ -722,7 +798,7 @@ class Scanner:
         self.track_with, self.marker_map = track_with, MarkerMap(add_mm=3.0)
         self.stats["tracker"] = track_with
         on_gpu = track_with == "gpu"
-        self.seg_stride = 2 * self.stride if on_gpu else self.stride  # the object / base search's grid
+        self.seg_stride = max(4, 2 * self.stride) if on_gpu else self.stride  # tracking independent of output spacing
         self.orb = "demand" if on_gpu else "frame"  # ORB on keyframes and retries (GPU), or on every frame
         self.feat_pose = None  # pose of the frame prev_feat belongs to (with orb="demand": the last keyframe)
         self.orb_job = None  # orb="demand": the last keyframe's ORB, extracted beside tracking (merge thread)
@@ -767,6 +843,11 @@ class Scanner:
         self.no_markers = 0  # frames since markers were last seen (frame_markers)
         self.points_kept = 0  # cubes seen MIN_SEEN times after the last merge (read without the cloud lock)
         self.live_view, self.view_codes = live_view, None  # live_view: each GPU-tracked frame's preview codes
+        # Live scans build relock's and the shape search's models in the merge process, ahead of a loss
+        # (refresh_recovery_models), not inside the first lost frame; other replays keep the synchronous,
+        # repeatable build.
+        self.background_models = bool(live_view and self.merge_proc is not None)
+        self.recovery_ask_t, self.recovery_built = None, (None, None, None)  # last ask (frame time); (cache, levels, shape)
         self.gpu_fused = 0  # frames fused into the GPU tracker's volume
         self.track_log = []  # per frame: (index, status, pose or None); for evaluation
         self.on_merge = None  # optional callback(index, world_xyz_mm, rgb, world_normals, pose)
@@ -779,6 +860,7 @@ class Scanner:
         # aim: the depth pixel (u, v) where the viewer's aim had the object at Start (None: the image centre).
         # The first frame takes its piece there, and the scene then prefers tracking's piece to the centre's.
         self.aim = None if aim is None else (float(aim[0]), float(aim[1]))
+        self.auto_marker_aim = False  # live automatic aiming can seed the first piece from depth-backed stickers
         from .colour import ObjectColours
         self.colours = ObjectColours()  # the object's colours against its surroundings, learned at keyframes: while
         # lost they seed the object's piece (colour.py; silent when the two share their colours)
@@ -810,19 +892,74 @@ class Scanner:
             self.stats["aim"] = list(self.aim)
 
     def feed(self, frame, index=None):
+        """Track/fuse first, then publish full-volume coverage independently of ICP's crop.
+
+        Coverage takes what tracking leaves of the frame: after a frame that already spent COVERAGE_BUDGET_S and
+        well over the usual frame time (a recovery search, a re-check) it waits for a cheaper one, up to
+        COVERAGE_MAX_DEFER_S; ordinary frames keep its rate however slow the machine. While the
+        pose and the volume stand still (lost, or confirming nothing new), its last ray cast is re-read and
+        only the live piece is redrawn."""
+        started = time.perf_counter()
+        merged = self._feed(frame, index)
+        if self.live_view and self.gpu is not None and self.gpu_fused:
+            stamp = frame.get("t")
+            now = float(stamp) if stamp is not None and np.isfinite(stamp) else time.perf_counter()
+            previous = getattr(self, "coverage_at", -float("inf"))
+            due = now < previous or now - previous >= COVERAGE_INTERVAL_S
+            spent = time.perf_counter() - started
+            usual = getattr(self, "frame_s_avg", None)  # (a running average of tracking's own frame time)
+            self.frame_s_avg = spent if usual is None else usual + COVERAGE_AVG_RATE * (min(spent, 4 * usual) - usual)
+            expensive = spent > COVERAGE_BUDGET_S and usual is not None and spent > COVERAGE_OVER_USUAL * usual
+            if due and now - previous < COVERAGE_MAX_DEFER_S and expensive:
+                due = False  # an expensive frame: the next cheaper one draws it
+                stats = getattr(self, "stats", {})
+                stats["coverage_deferred"] = stats.get("coverage_deferred", 0) + 1
+            if due:
+                previous_ref = self.gpu.ref
+                base, weight = self.gpu_base(), self.preview_weight()
+                try:
+                    combined = getattr(self.gpu, 'coverage', None)
+                    if combined is not None:
+                        key = (self.pose.tobytes(), self.gpu_fused, len(getattr(self, "pieces", ())),
+                               None if base is None else (tuple(base[0]), base[1]), weight)
+                        if key == getattr(self, "coverage_key", None):
+                            self.coverage_codes, self.coverage_density = combined(self.pose, base, weight, reuse=True)
+                            stats = getattr(self, "stats", {})
+                            stats["coverage_reused"] = stats.get("coverage_reused", 0) + 1
+                        else:
+                            self.coverage_codes, self.coverage_density = combined(self.pose, base, weight)
+                        self.coverage_key = key
+                    else:
+                        self.coverage_codes = self.gpu.ghost(self.pose, self.gpu_base(), self.preview_weight())
+                        reader = getattr(self.gpu, 'observation_preview', None)
+                        self.coverage_density = reader(self.gpu_base(), self.preview_weight()) if reader else None
+                finally:
+                    self.gpu.ref = previous_ref
+                self.coverage_at = now
+            self.view_codes = getattr(self, "coverage_codes", None)
+            self.view_density = getattr(self, 'coverage_density', None)
+        return merged
+
+    def _feed(self, frame, index=None):
         """Process one frame set ({'color', 'depth'}); returns True if it was merged into the cloud."""
         stats, fuse = self.stats, self.fuse
         index = stats["frames"] if index is None else index
         stats["frames"] += 1
-        self.last_view, self.view_codes = None, None
+        self.last_view, self.view_codes, self.view_density = None, None, None
         if self.merge_proc is not None:
             try:
                 self.merge_proc.poll()  # merges done meanwhile: counts, markers, keyframes' ORB
             except RuntimeError as e:
                 self.merge_lost(e)
+        self.refresh_recovery_models(frame.get("t"))
         shape = frame_shape(frame)
         seg = self.seg_stride  # the object / base search's grid (merging takes every self.stride-th pixel)
         all_xyz, _, all_pix = frame_points(frame, seg, colour=False)  # normals and colour only for merging
+        marker_pts = None
+        marker_seeds = None
+        if self.auto_marker_aim and (self.prev is None or self.lost_run) and not self.refind_needed:
+            marker_pts = self.frame_markers(frame)
+            marker_seeds = marker_start_seeds(all_xyz, marker_pts)
         picked = self.take_pick(index, all_xyz, all_pix)  # a click on the preview: the depth pixel it chose
         if picked is not None and self.prev is not None and not self.lost_run:
             # An aim click cannot change the target of a locked pose chain.
@@ -850,6 +987,11 @@ class Scanner:
         else:  # the frame's piece where the guess puts the object (the middle of the view can miss a narrow one)
             seeds = known = None
             at = self.aim if self.prev is None and not self.refind_needed else None  # (the first frame only)
+            if marker_seeds is not None and picked is None:
+                seeds, at = marker_seeds, None
+                if not self.stats.get('marker_start'):
+                    self.stats['marker_start'] = len(marker_pts)
+                    self.log(f'Automatic target selected from {len(marker_pts)} depth-backed markers.')
             if self.prev is None and len(self.pieces) > 1:  # a new piece's first frame: the object as last seen
                 seeds, at = self.piece_start_seeds(frame, all_xyz, all_pix)
             if split:
@@ -868,6 +1010,12 @@ class Scanner:
                         table_plane, self.frame_table = table[:2], (table[0], table[2])
                     else:  # (the guess was off: the frame's own plane is searched, the kept one only if none)
                         known = lambda: table[:2]
+            if self.prev is not None and self.lost_run and marker_seeds is not None and picked is None and not split:
+                # A stale pose can project the object's region onto the desk.
+                # Use measured sticker surfaces to select the recovery source;
+                # the pose still needs pattern/model checks and confirmation.
+                seeds, at, known, table_plane, self.frame_table = marker_seeds, None, None, None, None
+                self.stats['marker_seeded'] = self.stats.get('marker_seeded', 0) + 1
             if picked is not None:  # the click says where the object is: its piece, whatever else said so
                 seeds, at = None, picked
             if table_plane is not None:
@@ -876,6 +1024,13 @@ class Scanner:
                 keep, plane = isolate_mask(all_xyz, all_pix, shape, self.rng, seeds, known, at=at)
                 self.frame_table = table_normal(all_xyz, plane)
         xyz, pix = all_xyz[keep], all_pix[keep]
+        self.stats['depth_warning'] = None
+        if len(xyz):
+            low, high = np.percentile(xyz[:, 2], [10, 90])
+            if high >= CAMERA.window_mm[1] - 8:
+                self.stats['depth_warning'] = 'Object reaches far range limit; parts may be missing. Move closer.'
+            elif low <= CAMERA.window_mm[0] + 8:
+                self.stats['depth_warning'] = 'Object reaches near range limit; parts may be missing. Move back.'
         if len(xyz) < 500 // seg ** 2:
             if self.unconfirmed is not None:
                 self.take_back()  # loss of depth also breaks consecutive confirmation
@@ -888,7 +1043,6 @@ class Scanner:
             self.track_log.append((index, "too few points", None))
             if self.gpu is not None:
                 self.gpu_source(frame, xyz, pix)  # (what little there is, in orange over the shape)
-                self.show_ghost()
             return False
         if split:
             self.piece_pending = False
@@ -909,7 +1063,8 @@ class Scanner:
             else:
                 from . import track
                 levels = track.levels(xyz / 1000)
-            marker_pts = self.frame_markers(frame)
+            if marker_pts is None:
+                marker_pts = self.frame_markers(frame)
             feat = None
             if self.features is not None and self.orb == "frame":  # colour features: a starting pose
                 feat = self.features.extract(self.features.luma_of(frame), frame["depth"], self.orb_mask(pix))
@@ -937,11 +1092,24 @@ class Scanner:
                     self.cue["features"] = False
                     step, info = self.gpu_step(xyz, marker_pts, guess)
                     ok = self.accepted(info, step, xyz)
+                    if not ok and not self.lost_run and getattr(self.gpu, 'track_step', 1) == 2:
+                        # Verify a brief failure at native resolution before
+                        # treating it as loss. The fast grid must not decide
+                        # that otherwise valid detail should be discarded.
+                        self.gpu.track_step = 1
+                        try:
+                            step, info = self.gpu_step(xyz, marker_pts, guess)
+                            ok = self.accepted(info, step, xyz)
+                        finally:
+                            self.gpu.track_step = 2
+                        stats['full_resolution_retries'] = stats.get('full_resolution_retries', 0) + 1
                     if not ok and self.odd_markers(info, xyz):  # one or two markers against a shape that pins it
                         step, info = self.gpu_step(xyz, marker_pts[:0], guess)
                         ok = self.accepted(info, step, xyz)
                         stats["odd_markers"] = stats.get("odd_markers", 0) + 1
-                    if not ok and self.features is not None and self.likeness(seen) != "other":  # an ORB start, again
+                    if not ok and not self.lost_run and self.features is not None and self.likeness(seen) != "other":
+                        # One immediate feature retry for a transient failure;
+                        # sustained loss uses the paced reference-view searches.
                         feat, retry = self.orb_guess(frame, pix, xyz)
                         if retry is not None:
                             step, info = self.gpu_step(xyz, marker_pts, retry)
@@ -963,10 +1131,6 @@ class Scanner:
                                 status, alt = "re-found by markers", True
                                 stats["relocked"] += 1
                     self.note(index, info)
-                    if self.live_view and alt is not None:  # (the last ray cast was the candidate's: one at the pose)
-                        self.view_codes = self.gpu.ghost(self.pose @ step, self.gpu_base(), self.preview_weight())
-                    elif self.live_view:
-                        self.view_codes = self.gpu.preview(self.gpu_base(), self.preview_weight())
                 elif self.step_due():
                     step, ok = self.joint_step(levels, xyz, marker_pts, guess, index)
                 else:  # the CPU tracker looked away: do not trust frame-to-frame tracking
@@ -978,11 +1142,17 @@ class Scanner:
                 undo = (self.undo_point(index) if self.unconfirmed is None
                         and (not ok or recovering or status != "tracked") else None)
                 local_relocked = (not ok and not confirming_recovery and like != "other"
+                    and (self.gpu is None or self.lost_run < 2)
                     and (self.relock_due() or (self.gpu is None and like == "object"))
                     and self.relock(*self.relock_source(levels, xyz), marker_pts))
                 search = None
                 if not ok and not local_relocked and like != "other" and not confirming_recovery:
                     available = set()
+                    if self.gpu is not None and len(marker_pts) >= MARKER_CHECK_MIN \
+                            and len(self.marker_map.reliable()) >= MARKER_CHECK_MIN:
+                        available.add("markers")
+                    if self.gpu is not None and self.fuse is not None and self.stats["merged"] and self.relock_due():
+                        available.add("local")
                     if self.feature_anchors and self.features is not None:
                         available.add("object features")
                     if self.features is not None and any(k[3] is not None for k in self.keyframes):
@@ -1000,6 +1170,11 @@ class Scanner:
                     self.motion_s = (t - self.last_t) if (t is not None and self.last_t is not None) else None
                     self.pose = self.pose @ self.motion
                 elif local_relocked:
+                    stats["relocked"] += 1
+                    status = "relocked"
+                elif search == "markers" and self.refind_markers(xyz, marker_pts, t):
+                    status = "re-found by markers"
+                elif search == "local" and self.relock(*self.relock_source(levels, xyz), marker_pts):
                     stats["relocked"] += 1
                     status = "relocked"
                 elif (search == "object features"
@@ -1022,7 +1197,6 @@ class Scanner:
                     self.lost_run += 1
                     self.cue["away"] = like == "other"  # (the viewer: the object is out of view)
                     self.track_log.append((index, "lost", None))
-                    self.show_ghost()
                     self.lost_long(t, index, like, xyz)
                     return False
             if undo is not None and (status.startswith("re-found") or status == "relocked" or recovering):
@@ -1071,6 +1245,9 @@ class Scanner:
                 if confirmed:
                     stats["recovery_confirmed"] = stats.get("recovery_confirmed", 0) + 1
                     self.cue["recovery_confirmed"] = True
+                    if confirmed.get("recovery_method") == "re-found by markers":
+                        stats["marker_refinds"] = stats.get("marker_refinds", 0) + 1
+                        self.log("Reacquired using the recorded marker pattern.")
                 if confirmed and "object_anchor" in confirmed:
                     ref, inliers = confirmed["object_anchor"]
                     stats["relocked"] += 1
@@ -1228,7 +1405,7 @@ class Scanner:
             sc.merged_data[int(index)] = (m["points"][a:b], m["rgb"][a:b], m["normals"][a:b])
         sc.pose = sc.last_merged = sc.poses[-1][1]
         sc.stats.update({k: session[k] for k in ("frames", "merged", "lost", "relocked", "shape_refinds", "recovery_candidates",
-                                                               "recovery_confirmed", "recovery_rejected", "recovery_searches") if k in session})
+                                                               "recovery_confirmed", "recovery_rejected", "recovery_searches", "marker_refinds") if k in session})
         # Re-saving old geometry must not claim it was tracked with the current camera.
         sc.stats["depth_mode"] = session.get("depth_mode") or CLOSE
         sc.stats["camera"] = session.get("camera")
@@ -1419,8 +1596,14 @@ class Scanner:
             self.orb_job.result()  # the last keyframe's ORB first (replays stay deterministic)
             self.orb_job = None
         if self.merge_proc is not None and self.orb_slot is not None:
-            self.sync_merges()  # (the same, from the merge process: its replies come in order)
-            self.orb_slot = None
+            if self.background_models:  # live: the last keyframe ORB that has come back; never wait on merges
+                try:
+                    self.merge_proc.poll()
+                except RuntimeError as e:
+                    self.merge_lost(e)
+            else:
+                self.sync_merges()  # (the same, from the merge process: its replies come in order)
+                self.orb_slot = None
         feat = self.features.extract(self.features.luma_of(frame), self.depth_of(frame), self.orb_mask(pix))
         if self.prev_feat is None or self.feat_pose is None:
             return feat, None
@@ -1446,6 +1629,26 @@ class Scanner:
                                         xyz.mean(0) @ to_world[:3, :3].T + to_world[:3, 3], self.gpu_kind)
             self.log(f"tracking on the GPU: {self.gpu.engine.device_name}")
         self.gpu.source(frame, pix, self.seg_stride, float(np.percentile(xyz[:, 2], 2)) if len(xyz) else None)
+
+    def prepare_gpu(self, centre_mm, size):
+        """Compile and exercise the GPU before capture, without accepting any scan frames."""
+        if self.track_with != 'gpu':
+            return
+        from . import gputrack
+        self.log('Preparing GPU tracking before capture…')
+        self.gpu = gputrack.Tracker(CAMERA, size, centre_mm, self.gpu_kind)
+        width, height = size
+        blank = {'depth': np.zeros((height, width), np.float32)}
+        self.gpu.source(blank, np.empty((0, 2), int), self.seg_stride)
+        self.gpu.fuse(blank, None, np.eye(4))
+        self.gpu.solve(np.eye(4))
+        self.gpu.ghost(np.eye(4))
+        self.gpu.reset(centre_mm)
+        self.gpu.timing = {key: 0.0 for key in self.gpu.timing}
+        self.gpu.frames = self.gpu.passes = 0
+        self.gpu.unpacked_frame = None
+        self.gpu_reset_due = True
+        self.log(f'tracking on the GPU: {self.gpu.engine.device_name}')
 
     def close(self):
         """Give the GPU tracker's memory back (after the last frame; the cloud and everything saved stay)."""
@@ -1503,7 +1706,7 @@ class Scanner:
                     last_t=self.last_t, lost_run=self.lost_run, lost_since=self.lost_since,
                     away_frames=self.away_frames, last_source=self.last_source, like_source=self.like_source,
                     look=list(self.look), scene=self.scene.snapshot(), scene_of=self.scene,
-                    markers=(self.marker_map.pos.copy(), self.marker_map.count.copy()), marker_map=self.marker_map,
+                    markers=self.marker_map.snapshot(), marker_map=self.marker_map,
                     feat=(self.prev_feat, self.feat_pose), prev=self.prev, refind_needed=self.refind_needed)
 
     def take_back(self):
@@ -1522,7 +1725,7 @@ class Scanner:
         if self.scene is u["scene_of"]:  # (the same piece: a new one starts afresh anyway)
             self.scene.restore(u["scene"])
         if self.marker_map is u["marker_map"]:
-            self.marker_map.pos, self.marker_map.count = u["markers"]
+            self.marker_map.restore(u["markers"])
         self.prev_feat, self.feat_pose = u["feat"]
         self.prev, self.refind_needed = u["prev"], u["refind_needed"]
         self.cue.pop("object_recovery_pending", None)
@@ -1579,9 +1782,13 @@ class Scanner:
         (kind, (u, v)), self.pick_due = self.pick_due, None
         if kind == "colour":
             cx, cy = CAMERA.colour_px(pix[:, 0], pix[:, 1], xyz[:, 2])
-            i = int(np.argmin(np.hypot(cx - u, cy - v)))
+            distance = np.hypot(cx - u, cy - v)
         else:
-            i = int(np.argmin(np.hypot(pix[:, 0] - u, pix[:, 1] - v)))
+            distance = np.hypot(pix[:, 0] - u, pix[:, 1] - v)
+        i = int(np.argmin(distance))
+        if distance[i] > 24:
+            self.log("picked: no depth near that pixel; aim at a visible surface of the object")
+            return None
         self.stats["picks"] = self.stats.get("picks", 0) + 1
         return float(pix[i, 0]), float(pix[i, 1])
 
@@ -1620,6 +1827,8 @@ class Scanner:
         self.room_ref, self.room_t = None, None
         self.lost_run, self.lost_since, self.away_frames = 0, None, 0
         self.gpu_reset_due = self.gpu is not None
+        self.coverage_codes, self.coverage_at, self.coverage_density = None, -float("inf"), None
+        self.coverage_key = None
         with self.cloud_lock:
             self.cloud = VoxelCloud(self.cloud.point_mm)
         if self.merge_proc is not None:
@@ -1784,16 +1993,21 @@ class Scanner:
         (pre-detected colour pixels) when given. While none were seen for MARKER_IDLE_FRAMES frames,
         markers are looked for only on every MARKER_IDLE_EVERY-th (the search took 7-12 ms a frame
         live, on a scan without markers)."""
+        self.stats.update(markers_checked=True, markers_detected=0, markers_located=0)
         found = frame.get("markers2d")
         if found is None:
             if self.no_markers >= MARKER_IDLE_FRAMES and self.stats["frames"] % MARKER_IDLE_EVERY:
+                self.stats['markers_checked'] = False
                 return np.empty((0, 3))
             from .features import luma_of
-            found = markers.detect_fast(luma_of(frame), frame.get("color"))
+            found = markers.detect_fast(luma_of(frame), frame.get("color"), yuyv=frame.get("yuyv"))
+        self.stats["markers_detected"] = len(found)
         if not len(found):  # (nothing to place: a live frame's depth stays packed)
             self.no_markers += 1
+            self.stats["markers_located"] = 0
             return np.empty((0, 3))
         pts = [loc[0] for loc in markers.locate(self.depth_of(frame), found) if loc is not None]
+        self.stats["markers_located"] = len(pts)
         self.no_markers = 0 if pts else self.no_markers + 1
         return np.array(pts).reshape(-1, 3)
 
@@ -1930,7 +2144,7 @@ class Scanner:
         continuing a scan does), refined and checked by the tracking solve: solve_ok, RELOCK_FITNESS, the
         shape pinning the pose (an edge-on hand "fits" anywhere: fitness 1.00 at contradictory angles on the
         first platform scan, so a flat-face view is refused), floor_agrees and reachable. It works where the
-        view overlaps what is scanned (the live view shows the scan so far while lost: show_ghost). At most
+        view overlaps what is scanned (coverage shows the scan so far while lost). At most
         one try per SHAPE_EVERY_S of frame time. GPU tracker only."""
         found = self.shape_candidate(xyz, marker_pts, t)
         if found is None:
@@ -1948,7 +2162,12 @@ class Scanner:
             return None
         self.shape_t = t
         from . import session, track
-        if self.shape_model is None or self.shape_model[0] != self.stats["merged"]:
+        if self.background_models:
+            shape = self.recovery_models()[1]
+            if shape is None:
+                return None
+            self.shape_model = (self.stats["merged"], shape)
+        elif self.shape_model is None or self.shape_model[0] != self.stats["merged"]:
             self.sync_merges()
             model = self.model_points(min_seen=2)
             if len(model) < 200:
@@ -1964,6 +2183,47 @@ class Scanner:
             return None
         return step, info
 
+    def refind_markers(self, xyz, marker_pts, t):
+        """Recover a failed solve from the trusted marker pattern, then verify against the volume.
+
+        Uncoded dots need a unique, non-collinear geometric match. Neither a
+        pattern alone nor flat geometry alone authorises fusion: the candidate
+        must fit both, remain close to the marker pose, and pass the normal
+        consecutive-frame confirmation in _feed before any points are merged.
+        """
+        if self.gpu is None or len(marker_pts) < MARKER_CHECK_MIN or not self.stats["merged"]:
+            return False
+        found = self.global_markers(marker_pts)
+        if found is None:
+            return False
+        seed = np.linalg.inv(self.pose) @ found
+        if not self.reachable(seed, xyz, t):
+            return False
+        step, info = self.gpu_step(xyz, marker_pts, seed)
+        if not (self.solve_ok(info, xyz) and info["fitness"] >= RELOCK_FITNESS
+                and info["markers_used"] >= MARKER_CHECK_MIN and self.floor_agrees(step)
+                and self.reachable(step, xyz, t)
+                and same_pose(seed, step, xyz, mm=MARKER_CHECK_MM, deg=MARKER_CHECK_DEG)):
+            return False
+        self.pose, self.motion, self.motion_s = self.pose @ step, np.eye(4), None
+        index = self.stats["frames"] - 1
+        if self.track_info and self.track_info[-1][0] == index:
+            self.track_info[-1] = (index, info)
+        else:
+            self.track_info.append((index, info))
+        self.cue.update(markers=int(info["markers_used"]), flat=False)
+        return True
+
+    def global_markers(self, marker_pts):
+        """The marker map's pose for this frame's markers without a prediction (match_global: reliable map
+        markers, agreeing with the pattern and spread across the view), or None; each verdict is counted in
+        stats["marker_seeds"]."""
+        found = self.marker_map.match_global(marker_pts)
+        check = self.marker_map.last_check or {}
+        seeds = self.stats.setdefault("marker_seeds", {})
+        seeds[check.get("result", "few")] = seeds.get(check.get("result", "few"), 0) + 1
+        return found
+
     def marker_check(self, xyz, marker_pts, step):
         """An accepted solve used none of the >= 3 markers the frame shows: are they where it put them? Placed by
         the marker map alone (match_global), they either agree with the solve (None: keep it), or the solve is
@@ -1971,7 +2231,7 @@ class Scanner:
         or the frame is not taken (step, info, False). synthhard, coming back from beyond the depth window: the
         motion guess carried on (~14 mm a frame) after the scanner stopped, the box's flat faces did not resist,
         and 8-9 markers in view matched nothing at the sliding pose (ATE 0.47 -> 122 mm on other random draws)."""
-        found = self.marker_map.match_global(marker_pts)
+        found = self.global_markers(marker_pts)
         if found is None:
             return None
         start = np.linalg.inv(self.pose) @ found
@@ -2019,13 +2279,6 @@ class Scanner:
         """Has check_room settled on "the scanner moves" (ROOM_SETTLED verdicts, none "still")?"""
         return self.room_votes["moved"] >= ROOM_SETTLED and not self.room_votes["still"]
 
-    def show_ghost(self):
-        """While lost, the live view shows the scan so far where it was last seen (the last good pose, over
-        the whole view), with this frame's piece in orange where it does not match: turn (or move) back until
-        they line up, and relock or refind_shape takes over."""
-        if self.live_view and self.gpu is not None and self.stats["merged"]:
-            self.view_codes = self.gpu.ghost(self.pose, self.gpu_base(), self.preview_weight())
-
     def relock_source(self, levels, xyz):
         """Levels to re-find with: the frame's object piece, as tracked (the cloud holds only the object)."""
         return (self.fuse.levels(xyz / 1000) if levels is None else levels), xyz
@@ -2060,7 +2313,9 @@ class Scanner:
         """
         if not self.stats["merged"]:
             return False
-        if self.model_merged != self.stats["merged"]:
+        if self.background_models:
+            self.model = self.recovery_models()[0]
+        elif self.model_merged != self.stats["merged"]:
             self.sync_merges()  # the model must not depend on how far background merges have got (replays match)
             model = self.model_points()  # (a piece just started has next to nothing: no normals, ICP would raise)
             self.model = self.fuse.levels(model / 1000) if len(model) >= 500 else None
@@ -2087,6 +2342,52 @@ class Scanner:
             return False
         self.pose, self.motion, self.motion_s = found, np.eye(4), None
         return True
+
+    def refresh_recovery_models(self, t):
+        """Live scans: ask the merge process for fresh recovery models (merger.recovery_models) once merges
+        have moved on, at most every RECOVERY_MODEL_EVERY_S of frame time while tracking and at once when a
+        loss begins, so a recovering frame finds them built. Never waits."""
+        if not self.background_models or self.merge_proc is None or not self.stats["merged"]:
+            return
+        cache, wanted = self.merge_proc.recovery_cache, self.merge_proc.recovery_wanted
+        have = cache[0] if cache is not None else -1
+        if wanted is not None or have >= self.stats["merged"]:
+            return
+        now = t if t is not None and np.isfinite(t) else time.perf_counter()
+        if not self.lost_run and self.recovery_ask_t is not None and 0 <= now - self.recovery_ask_t < RECOVERY_MODEL_EVERY_S:
+            return
+        self.recovery_ask_t = now
+        base = None
+        if self.scene.mode == "still" and self.scene.plane is not None:
+            base = self.scene.plane
+        self.merge_proc.ask_recovery(base, OBJECT_ABOVE_MM, self.stats["merged"])
+
+    def recovery_models(self):
+        """(relock levels, shape features) from the merge process's latest recovery models, as Open3D objects
+        (each (None) until built); rebuilt only when new ones have come."""
+        cache = self.merge_proc.recovery_cache if self.merge_proc is not None else None
+        if cache is None:
+            return None, None
+        if self.recovery_built[0] is cache:
+            return self.recovery_built[1], self.recovery_built[2]
+        import open3d as o3d
+        models = cache[1]
+        levels = shape = None
+        if models.get("levels") is not None:
+            levels = []
+            for pts, nrm in models["levels"]:
+                c = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(pts))
+                c.normals = o3d.utility.Vector3dVector(nrm)
+                levels.append(c)
+        if models.get("shape") is not None:
+            pts, nrm, data = models["shape"]
+            c = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(pts))
+            c.normals = o3d.utility.Vector3dVector(nrm)
+            f = o3d.pipelines.registration.Feature()
+            f.data = np.ascontiguousarray(data, dtype=np.float64)
+            shape = (c, f)
+        self.recovery_built = (cache, levels, shape)
+        return levels, shape
 
     def model_points(self, min_seen=1):
         """The cloud so far without its base: what tracking matches against (the object only, as it
@@ -2200,7 +2501,9 @@ class Scanner:
                                 feat_points=np.concatenate(feat_pts), feat_desc=np.concatenate(feat_desc),
                                 feat_at=count(feat_pts), markers=np.concatenate(mks), markers_at=count(mks))
         (directory / "markers.json").write_text(json.dumps(
-            {"positions_mm": self.marker_map.pos.round(3).tolist(), "sightings": self.marker_map.count.tolist()}))
+            {"positions_mm": self.marker_map.pos.round(3).tolist(), "sightings": self.marker_map.count.tolist(),
+             "scatter_mm": self.marker_map.scatter().round(3).tolist(),
+             "reliable": self.marker_map.reliable().tolist()}))
         c = self.cloud
         np.savez_compressed(directory / "cloud_state.npz", point_mm=c.point_mm, keys=c.keys, xyz=c.xyz, rgb=c.rgb,
                             n=c.n, nrm=c.nrm, seen=c.seen, frames=c.frames, raw_points=c.raw_points)
@@ -2239,6 +2542,14 @@ def recording_aim(directory):
     return tuple(aim) if aim else None
 
 
+def recording_automatic_aim(directory):
+    """Preserve automatic marker-based startup when reprocessing a live recording."""
+    try:
+        return json.loads((Path(directory) / 'info.json').read_text()).get('automatic_aim') is True
+    except (OSError, ValueError):
+        return False
+
+
 def recording_picks(directory):
     """The clicks a live scan took while scanning (Scanner.pick), as its raw copy notes them in picks.csv (frames.
     Recorder.note_pick): {frame index: (kind, (u, v))}, for Scanner(picks=...); {} when there were none."""
@@ -2273,6 +2584,7 @@ def scan(directory, preset="small", log=print, remove_base=True, track_with="gpu
     Tracks on the GPU (gputrack) when there is one, else on the CPU (track.solve)."""
     scanner = Scanner(preset, log, mode=recording_scene_mode(directory), remove_base=remove_base, track_with=track_with, aim=recording_aim(directory),
                       picks=recording_picks(directory), piece_starts=recording_piece_starts(directory))
+    scanner.auto_marker_aim = recording_automatic_aim(directory)
     scanner.add_source(Path(directory).resolve(), 0)
     try:
         for i, frame in enumerate(fr.read_recording(directory)):

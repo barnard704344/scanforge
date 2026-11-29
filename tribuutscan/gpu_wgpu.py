@@ -249,12 +249,10 @@ fn sample(p: vec3<f32>) -> vec2<f32> {  // trilinear TSDF, and 1 if it is known 
   return vec2<f32>((w000 * c000.x + w100 * c100.x + w010 * c010.x + w110 * c110.x + w001 * c001.x + w101 * c101.x
                     + w011 * c011.x + w111 * c111.x) / total, 1.0);
 }
-@compute @workgroup_size(16, 16)
-fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn trace_pixel(g: vec2<u32>) -> bool {
   let w = P.img.x;
-  let g = gid.xy + P.rect.xy;
   let whole = P.rect.z == 0u;
-  if (g.x >= select(P.rect.z, w, whole) || g.y >= select(P.rect.w, P.img.y, whole)) { return; }
+  if (g.x >= select(P.rect.z, w, whole) || g.y >= select(P.rect.w, P.img.y, whole)) { return false; }
   let i = g.y * w + g.x;
   vout[i] = vec4<f32>(0.0);
   nout[i] = vec4<f32>(0.0);
@@ -297,7 +295,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     prev_t = t;
     t += max(sm.x * P.lim.x * P.ray.y, P.vol.w * 0.5);
   }
-  if (hit < 0.0) { return; }
+  if (hit < 0.0) { return false; }
   let p = o + d * hit;
   vout[i] = vec4<f32>(p, hit * dc.z);
   let e = P.vol.w;
@@ -307,6 +305,23 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (x1.y * x0.y * y1.y * y0.y * z1.y * z0.y > 0.0) {
     let grad = vec3<f32>(x1.x - x0.x, y1.x - y0.x, z1.x - z0.x);
     if (length(grad) > 0.0) { nout[i] = vec4<f32>(normalize(grad), 1.0); }
+  }
+  return dot(P.base.xyz, p) + P.base.w > 0.0;
+}
+@compute @workgroup_size(16, 16)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let step = max(u32(P.trk.w), 1u);
+  let origin = gid.xy * step + P.rect.xy;
+  if (P.ray.w > 1.0) {  // aligned tracking lattice; coverage keeps its first-hit grouping below
+    trace_pixel(origin);
+    return;
+  }
+  // Coverage chooses the first hit in each output cell. Preserve that exact
+  // choice, including thin details, and skip rays after that first hit.
+  for (var dy = 0u; dy < step; dy++) {
+    for (var dx = 0u; dx < step; dx++) {
+      if (trace_pixel(origin + vec2<u32>(dx, dy))) { return; }
+    }
   }
 }
 """
@@ -345,24 +360,34 @@ fn code(x0: u32, y0: u32, s: u32) -> u32 {  // gpu.preview_codes: the block's fi
         let n = rnmap[i];
         var facing = 0.6;
         if (n.w > 0.0) { facing = abs(dot(n.xyz, normalize(P.pose[3].xyz - m.xyz))); }
-        if (weight_at(m.xyz) >= P.ray.x) { return 128u + u32(facing * 127.0); }
-        return 2u + u32(facing * 125.0);
+        let observations = weight_at(m.xyz);
+        let strength = u32(clamp(round(observations * 255.0 / max(P.ray.x, 1.0)), 1.0, 255.0));
+        var classification = 2u + u32(facing * 125.0);
+        if (observations >= P.ray.x) { classification = 128u + u32(facing * 127.0); }
+        if (P.trk.y > 1.5) { return classification | (strength << 8u); }
+        if (P.trk.y > 0.5) {
+          return strength;
+        }
+        return classification;
       }
       piece = piece || vmap[i].w > 0.0;
     }
   }
+  if (P.trk.y > 0.5 && P.trk.y < 1.5) { return 0u; }
   return select(0u, 1u, piece);
 }
 @compute @workgroup_size(16, 16)
 fn main(@builtin(global_invocation_id) g: vec3<u32>) {  // four codes (bytes) per word
   let s = max(u32(P.trk.w), 1u);
   let ow = P.img.x / s;
-  let pw = (ow + 3u) / 4u;
+  let per_word = select(4u, 2u, P.trk.y > 1.5);
+  let bits = 32u / per_word;
+  let pw = (ow + per_word - 1u) / per_word;
   if (g.x >= pw || g.y >= P.img.y / s) { return; }
   var word = 0u;
-  for (var k = 0u; k < 4u; k++) {
-    let ox = g.x * 4u + k;
-    if (ox < ow) { word = word | (code(ox * s, g.y * s, s) << (8u * k)); }
+  for (var k = 0u; k < per_word; k++) {
+    let ox = g.x * per_word + k;
+    if (ox < ow) { word = word | (code(ox * s, g.y * s, s) << (bits * k)); }
   }
   codes[g.y * pw + g.x] = word;
 }
@@ -428,12 +453,35 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) t
     let p = xform(P.pose, pc.xyz);
     let qc = xform(P.ref_inv, p);
     if (qc.z <= 0.0) { continue; }
-    let u = floor(qc.x / qc.z * P.cam.x + P.cam.z + 0.5);
-    let v = floor(qc.y / qc.z * P.cam.y + P.cam.w + 0.5);
+    let ms = max(P.ray.w, 1.0);
+    let uf = qc.x / qc.z * P.cam.x + P.cam.z;
+    let vf = qc.y / qc.z * P.cam.y + P.cam.w;
+    let u = floor(uf / ms + 0.5) * ms;
+    let v = floor(vf / ms + 0.5) * ms;
     if (u < 0.0 || v < 0.0 || u > f32(w - 1u) || v > f32(h - 1u)) { continue; }
     let j = u32(v) * w + u32(u);
-    let q = vref[j];
-    let nq = nref[j];
+    var q = vref[j];
+    var nq = nref[j];
+    if (ms > 1.0) {
+      let u0 = floor(uf / ms) * ms; let v0 = floor(vf / ms) * ms;
+      if (u0 >= 0.0 && v0 >= 0.0 && u0 + ms < f32(w) && v0 + ms < f32(h)) {
+        let a = u32(v0) * w + u32(u0); let jump = u32(ms);
+        let q0 = vref[a]; let q1 = vref[a + jump];
+        let q2 = vref[a + jump * w]; let q3 = vref[a + jump * (w + 1u)];
+        let n0 = nref[a]; let n1 = nref[a + jump];
+        let n2 = nref[a + jump * w]; let n3 = nref[a + jump * (w + 1u)];
+        // Only interpolate a continuous surface, never silhouettes or holes.
+        if (min(min(q0.w, q1.w), min(q2.w, q3.w)) > 0.0 &&
+            min(min(n0.w, n1.w), min(n2.w, n3.w)) > 0.0 &&
+            max(max(length(q1.xyz-q0.xyz), length(q2.xyz-q0.xyz)), length(q3.xyz-q0.xyz)) <=
+              max(2.0, 2.5 * q0.w * ms / min(P.cam.x, P.cam.y))) {
+          let f = vec2<f32>((uf-u0)/ms, (vf-v0)/ms);
+          q = mix(mix(q0, q1, f.x), mix(q2, q3, f.x), f.y);
+          let normal = mix(mix(n0.xyz, n1.xyz, f.x), mix(n2.xyz, n3.xyz, f.x), f.y);
+          if (length(normal) > 0.0) { nq = vec4<f32>(normalize(normal), 1.0); }
+        }
+      }
+    }
     if (q.w <= 0.0 || nq.w == 0.0) { continue; }
     if (dot(P.base.xyz, q.xyz) + P.base.w <= 0.0) { continue; }
     let dv = p - q.xyz;
@@ -905,7 +953,11 @@ class Engine:
         self.table = buf(4 * len(gpu.packed_triangle_table()))
         self.out = buf(MESH_BYTES)
         self.tri_count = buf(8)
-        self.codes = buf(4 * ((w + 3) // 4) * h)  # preview(): a byte per pixel, four to a word
+        self.codes = buf(4 * ((w + 1) // 2) * h)  # up to two bytes per pixel: class and observation strength
+        # The last coverage ray cast, kept apart from the tracking ray casts that overwrite rvmap/rnmap each frame:
+        # while the pose and the volume stand still (tracking lost), coverage re-reads it (preview kept=True)
+        # with only the live frame's piece new, instead of ray casting the whole view again (~55 ms).
+        self.cvmap, self.cnmap = buf(16 * w * h), buf(16 * w * h)
         q = dev.queue
         q.write_buffer(self.table, 0, gpu.packed_triangle_table())
         q.write_buffer(self.index, 0, np.full(layout.bricks, gpu.EMPTY, np.uint32))
@@ -932,9 +984,12 @@ class Engine:
             "icp": self._group("icp", u["icp"], self.vmap, self.nmap, self.rvmap, self.rnmap, self.partials),
             "preview": self._group("preview", u["view"], self.index, self.tsdfw, self.rvmap, self.rnmap, self.vmap,
                                    self.codes),
+            "preview_kept": self._group("preview", u["view"], self.index, self.tsdfw, self.cvmap, self.cnmap, self.vmap,
+                                        self.codes),
             "mesh": self._group("mesh", u["ray"], self.index, self.tsdfw, self.colvox, self.bricks, self.table, self.out,
                                 self.tri_count),
         }
+        self.pipes["preview_kept"] = self.pipes["preview"]
         if self.timestamps:
             self.queries = dev.create_query_set(type="timestamp", count=16)
             self.stamps = buf(8 * 16, S.QUERY_RESOLVE | S.COPY_SRC)
@@ -1090,10 +1145,12 @@ class Engine:
     def _params(self, which, **kw):
         self.device.queue.write_buffer(self.uniform[which], 0, gpu.params(self.layout, self.K, self.size, far_mm=self.far_mm, **kw))
 
-    def _run(self, passes, repeats=1):
+    def _run(self, passes, repeats=1, clear=()):
         """Encode passes [(kernel, workgroups (x, y) or "indirect")] into one submission (`repeats` times
         over); GPU ms per pass (from timestamps, when the adapter has them) land in self.gpu_ms."""
         enc = self.device.create_command_encoder()
+        for buffer in clear:
+            enc.clear_buffer(buffer)
         for r in range(repeats):
             for k, (kernel, groups) in enumerate(passes):
                 ts = None
@@ -1143,24 +1200,29 @@ class Engine:
                    ("integrate", "indirect")])
         self.frames += 1
 
-    def raycast(self, pose, min_weight=gpu.RAY_MIN_WEIGHT, normal_px=0, rect=None):
+    def raycast(self, pose, min_weight=gpu.RAY_MIN_WEIGHT, normal_px=0, rect=None, pixel_step=1, base=None, sample_grid=False):
         """Ray cast the volume from `pose` (camera -> world, mm) into the model maps (kept on the GPU);
         normals from the TSDF's gradient, or with `normal_px` from the hits that many pixels away (as
         the frame's maps). `rect` (x0, y0, x1, y1): only those pixels, the rest of the maps cleared."""
-        img = self._image_groups()
+        if not isinstance(pixel_step, int) or pixel_step < 1 or pixel_step > 1 and normal_px:
+            raise ValueError('Sparse raycasts need a positive pixel step and TSDF-gradient normals')
+        img = self._image_groups(pixel_step)
+        plane = (0.0, 0.0, 0.0, 1.0) if base is None else tuple(base)
+        model_step = pixel_step if sample_grid else 1
         if rect is None:
-            self._params("ray", pose=pose, min_weight=min_weight, normal_step=normal_px)
-            self._run([("raycast", img)] + ([("model_normals", img)] if normal_px else []))
+            self._params("ray", pose=pose, min_weight=min_weight, normal_step=normal_px, stride=pixel_step, base=plane, model_step=model_step)
+            self._run([("raycast", img)] + ([("model_normals", img)] if normal_px else []),
+                      clear=(self.rvmap, self.rnmap) if pixel_step > 1 else ())
             return
         x0, y0, x1, y1 = (int(v) for v in rect)
+        if sample_grid:
+            x0, y0 = x0 // pixel_step * pixel_step, y0 // pixel_step * pixel_step
         x1, y1 = max(x1, x0 + 1), max(y1, y0 + 1)
-        self._params("ray", pose=pose, min_weight=min_weight, normal_step=normal_px, rect=(x0, y0, x1, y1))
-        enc = self.device.create_command_encoder()
-        enc.clear_buffer(self.rvmap)
-        enc.clear_buffer(self.rnmap)
-        self.device.queue.submit([enc.finish()])
-        self._run([("raycast", ((x1 - x0 + 15) // 16, (y1 - y0 + 15) // 16))]
-                  + ([("model_normals", img)] if normal_px else []))
+        self._params("ray", pose=pose, min_weight=min_weight, normal_step=normal_px, stride=pixel_step,
+                     rect=(x0, y0, x1, y1), base=plane, model_step=model_step)
+        groups = tuple(((n + pixel_step - 1) // pixel_step + 15) // 16 for n in (x1 - x0, y1 - y0))
+        self._run([("raycast", groups)] + ([("model_normals", img)] if normal_px else []),
+                  clear=(self.rvmap, self.rnmap))
 
     def icp(self, pose, ref_pose, centre, **options):
         """ICP sums (gpu.icp_sums) of the last fused/uploaded frame's maps at `pose` against the last ray
@@ -1170,16 +1232,29 @@ class Engine:
         self._run([("icp", (gpu.ICP_GROUPS,))])
         return gpu.reduce_icp(np.frombuffer(self.device.queue.read_buffer(self.partials), np.float32))
 
-    def preview(self, pose, base=(0.0, 0.0, 0.0, 1.0), min_weight=4.0, step=2):
+    def keep_coverage(self):
+        """Copy the model maps of the ray cast just made into the coverage maps (preview kept=True)."""
+        enc = self.device.create_command_encoder()
+        enc.copy_buffer_to_buffer(self.rvmap, 0, self.cvmap, 0, self.rvmap.size)
+        enc.copy_buffer_to_buffer(self.rnmap, 0, self.cnmap, 0, self.rnmap.size)
+        self.device.queue.submit([enc.finish()])
+
+    def preview(self, pose, base=(0.0, 0.0, 0.0, 1.0), min_weight=4.0, step=2, observations=False, kept=False):
         """The live view (gpu.preview_codes) from the last ray cast, made from `pose` (camera -> world, mm),
-        and the last frame's maps: uint8 (h // step, w // step). `base`: (n, c), the surface above it."""
-        self._params("view", pose=pose, min_weight=min_weight, stride=step, base=tuple(float(v) for v in base))
+        and the last frame's maps: uint8 (h // step, w // step). `base`: (n, c), the surface above it.
+        kept: from the coverage maps keep_coverage saved instead of the last ray cast."""
+        self._params("view", pose=pose, min_weight=min_weight, stride=step, base=tuple(float(v) for v in base),
+                     reach_mm=2.0 if observations == 'both' else float(bool(observations)))
         w, h = self.size
         ow, oh = w // step, h // step
-        pw = (ow + 3) // 4
-        self._run([("preview", ((pw + 15) // 16, (oh + 15) // 16))])
+        per_word = 2 if observations == 'both' else 4
+        pw = (ow + per_word - 1) // per_word
+        self._run([("preview_kept" if kept else "preview", ((pw + 15) // 16, (oh + 15) // 16))])
         words = np.frombuffer(self.device.queue.read_buffer(self.codes, 0, 4 * pw * oh), np.uint32)
-        return words.view(np.uint8).reshape(oh, 4 * pw)[:, :ow].copy()
+        raw = words.view(np.uint8).reshape(oh, 4 * pw)
+        if observations == 'both':
+            return raw[:, :2*ow:2].copy(), raw[:, 1:2*ow:2].copy()
+        return raw[:, :ow].copy()
 
     def mesh(self, min_weight=4, max_tris=None):
         """(vertices world mm, triangles, colours) of the surface where all eight voxels of a cube were

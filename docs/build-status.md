@@ -1,7 +1,109 @@
 # Build status
 
-Documentation checkpoint: 23 November 2026. This describes implementation and
+Documentation checkpoint: 29 November 2026. This describes implementation and
 known validation gaps, not a hardware certification or release guarantee.
+
+### Small-object acquisition — 24 November 2026
+
+Automatic selection now compares substantial nearby components at similar depth,
+instead of accepting a rim fragment or a larger distant background. New support
+plane guesses cannot erase the selected face. Start uses an actual depth pixel
+on the fresh preview outline, including automatic outlines; missing outlines
+block a new take. Explicit picks remain bounded to nearby depth.
+
+A complete 570-frame failed recording was replayed through the NVIDIA GPU live
+path, including packed-depth decoding, background merging, original timestamps
+and coverage rendering. It produced 57 merged frames and 61,681 points, with 50
+rejected frames including the final view away from the object. This replaces the
+observed first-frame-only capture on that take; new physical acceptance remains
+necessary. Synthetic foreground/background selection and GPU turntable recovery
+checks passed after correcting a background-selection regression.
+
+The wider GPU suite exposed a save/mesh lifecycle timeout in WebGPU profiling
+query readback. On 29 November, production fusion was changed to disable optional
+per-pass GPU timestamp queries, as live tracking already does. The synthetic GPU
+stop/save/optimise/mesh lifecycle check then passed. Profiling-query support is
+still driver-dependent and is separate from normal capture/export.
+
+Coverage publication was subsequently decoupled from raw-depth pairing and the
+depth-preview callback. Full-volume classification now runs after fusion at up
+to four updates per second, preserving the tracking reference. An 879-frame
+hardware recording replay produced 179 coverage snapshots with 178 distinct
+images; observed-enough cells progressed from zero to a maximum of 55,191.
+Seventy-five web-host/controller checks and the live GPU colour-progression and
+coverage-reference checks passed. These results validate replay publication;
+the updated host still needs a fresh physical trial.
+
+### Tracking stalls and marker seeding — 29 November 2026
+
+Benchmark: the 1,358-frame automatic-aim take of 29 November 21:18 (dark marked
+object, long range), replayed with `python -m tribuutscan.trackbench` on the NVIDIA
+RTX 500 Ada laptop GPU. Its own capture timestamps show 98 ms mean between
+processed frames live (median 67 ms, 208 gaps over 150 ms).
+
+Causes found: a coverage ray cast of about 55 ms at 4 Hz; relock and shape models
+rebuilt inside the first lost frame (118 ms to fetch the cloud, 40 ms per Open3D
+level set, 45 ms of FPFH); and a marker map of 142 markers for about 25 stickers,
+63 of them seen once. Global marker matching took a median 49 ms, up to 0.77 s,
+and succeeded on 11% of calls.
+
+Changes: coverage is skipped on clearly expensive frames and reuses its own ray
+cast while the pose and volume are unchanged. Live recovery models are built in
+the merge process ahead of a loss. Live marker detection runs in the frame reader.
+Global marker seeding uses only reliable markers (two sightings or more, 1.5 mm
+scatter, 24 most seen), with a vectorised search that matched the exhaustive one
+on random tests. A seed must agree with the stored pattern (1.5 mm RMS) and
+spread across the view (15 mm triangle height) before the GPU model check.
+
+| Replay of the same take | Before | After (two runs) |
+| --- | --- | --- |
+| Mean ms/frame | 107 | 83–85 |
+| p99 ms/frame | 810 | 299–352 |
+| Slowest frame | 1,959 ms | 573–694 ms |
+| Frames over 100 ms | 401 | 336–385 |
+| Lost frames | 358 | 365–371 |
+| Doubled-surface ratio | 0.0202 | 0.0212–0.0219 |
+
+Global marker verification fell from 101 to 5 ms a call and marker-pattern recovery
+from 120 to 9 ms. Reliable markers' sightings agree to a median 0.7 mm. Lost frames
+and doubling are unchanged within the spread between repeat runs; merge-process
+timing makes replays vary (lost frames ranged 365–398 across four runs of the new
+code). A replay cannot show the live benefit of shorter frames.
+
+The 33–50 ms target is not met. The GPU solve itself now dominates (about 33 ms a
+frame: ray cast plus nine ICP passes, each waiting on a readback), followed by
+coverage (about 13 ms a frame at the full 4 Hz) and locating markers in depth (8 ms).
+Colour-to-depth registration measured with `python -m tribuutscan.registration`
+came out at about 2 px (0.7–0.9 mm at 31 cm). The method's own view-dependent bias
+is about 2 px, so this bounds the error but does not certify sub-pixel registration;
+a target-based check is still needed. A fresh physical take is needed to confirm
+live behaviour.
+
+### Capture detail and marker improvements — 29 November 2026
+
+- Added optional Detail 0.25 mm point merging and saved-mesh voxels. GPU tracking
+  remains on its previous grid; detail output costs additional memory/processing.
+- Marker candidates are found cheaply, then refined at full sensor resolution.
+  Live YUYV and RGB detection share a white-marker check with moderate white-balance
+  tolerance. Coherent dot depth can replace an invalid curved outer-ring plane;
+  depth-discontinuous dots remain rejected. Pose acceptance gates are unchanged.
+- Coverage groups rays by output cell and stops at its first non-base hit. It
+  preserves full-resolution coverage classifications, including thin features and
+  base boundaries, while leaving tracking raycasts unchanged.
+- Distance guidance checks depth spread near range limits, and recovery guidance
+  distinguishes visible marker dots from markers with usable 3D depth.
+
+On a 180-frame recorded long-range take, baseline mean processing after warm-up
+was 74.09 ms/frame; the final implementation measured 54.85 ms/frame (about 26%
+less time). Tracking rejections fell from 7 to 4. This is a bounded offline replay
+on the NVIDIA RTX 500 Ada laptop GPU, not a promised live frame rate. Synthetic
+GPU tests verify identical coverage classifications and restoration of full
+tracking maps; identical raw frames also produce more retained Detail points.
+
+Failed close-range recordings contain genuine depth loss: one sampled frame
+dropped from approximately 425,000 valid pixels to 2,600. Finer output cannot
+reconstruct measurements the sensor did not return. Fresh physical acceptance
+on the dark marked object remains necessary.
 
 ## Implemented in this fork
 
@@ -297,3 +399,107 @@ a tested Windows/macOS port.
 
 For operational problems use [troubleshooting](troubleshooting.md). Older audit and
 upstream development notes are [archived](archive/README.md) as historical evidence.
+
+
+## Local cleanup tools — 24 November 2026
+
+The Cleanup tab now shares world-space selection rules between a spherical 3D
+brush with Shift erasing, lasso, axis-aligned plane/box/cylinder cuts and named
+regions. Deletion rules persist into cloud rebuilds and mesh extraction. Named
+regions have their own persisted definitions and editing history. Local mesh
+smoothing anchors boundaries, sharp edges and selection rims, caps displacement,
+retains colours/topology, and retires stale STL/solid exports. Original capture
+data remains unchanged; all saved changes use editing copies and Undo/Redo.
+
+Validation: 107 checks passed across `test_region_edit`, `test_edit_session`,
+`test_islands`, `test_handoff`, `test_alignment`, `test_frame_editor`, `test_webapp`,
+`test_viewer` and `test_model_pane`. Separate optimisation/fusion checks also
+passed. JavaScript handler checks cover mask parity, depth-local brush selection
+and erasing, primitive inversion, named-region reload, smoothing dispatch, stale
+selection guards and existing lasso/island/export/frame behaviour. A real headless
+browser exercised painting, automatic copying, saved-region reuse, smoothing,
+cutting, Undo/Redo and 1366×768/390×844 layouts using synthetic geometry.
+
+These results validate the workflow, not real-scanner dimensional accuracy or
+large-mesh throughput. Live background masking before fusion, exact solid
+Booleans, hole filling and NURBS/STEP fitting are not implemented by this change.
+See [local cleanup](local-cleanup.md).
+
+
+## Closed cutting shells and faceted CAD STEP — 24 November 2026
+
+**Mesh → Thicken surface** adds normal/reverse/symmetric thickness with a 5 mm
+default, optional reference reduction, sampled deviation, host-generated preview
+and editing-copy save/Undo/Redo. Open boundaries get walls; manifoldness,
+self-intersections and float32 export precision are checked. The source cloud and
+surface remain unchanged. Derived shells retire when source geometry changes.
+
+Closed STL export is independent of the existing surface/printable STL. Optional
+host FreeCAD libraries produce a faceted CAD STEP solid, checked for validity,
+closure and volume before and after export/reimport. The installed FreeCAD 1.0.0
+backend passed an actual Boolean subtraction test against a known test block.
+This is a triangulated CAD tool, not fitted NURBS reconstruction.
+
+115 targeted Python checks passed across thickness, local cleanup, editing history,
+islands, surface STL, alignment, frames, web host, viewer, model pane and mesh
+exports. Browser checks exercised a curved shell, cancellation, direction changes,
+automatic copy, saved rendering, STEP/STL downloads, Undo/Redo and laptop/phone
+layouts. A deliberately noisy surface triggered offset-fold rejection. No generated
+surface was available on the currently selected real scan, so real-scan shell
+quality remains unvalidated. See [cutting shells](cutting-shell.md) for topology,
+detail, fitting-error and CAD-kernel limits.
+
+
+## Single-patch smooth CAD fitting — 24 November 2026
+
+Brush/lasso and named regions can now drive analytic plane or cubic B-spline
+fitting of saved point-cloud data. A bounded regularised robust solve, held-out
+height residuals and blue/green/red sample colours support inspection before
+saving. The convex selection envelope trims the CAD face. Optional normal offset
+thickening builds a smooth cutting solid; exported STEP faces remain analytic or
+B-spline. Saved settings can be reloaded, and editing-copy Undo/Redo restores fits.
+
+The local FreeCAD backend produced/reimported actual `Plane`/`BSplineSurface`
+STEP faces and valid smooth offset solids. A Boolean cut against a test block
+passed. 120 targeted Python checks passed across surface fitting, thickness,
+cleanup, editing history, islands, exports, alignment, frame editing, web host,
+viewer and model pane. Synthetic browser tests passed brush-to-fit transfer,
+error/surface/overlay display, 5 mm thickening, automatic copy, saved-setting
+reload, STEP/STL downloads, Undo/Redo and laptop/phone layouts.
+
+This is independently implemented single-patch reconstruction. Height residuals
+are not shortest CAD distance or scanner accuracy, and a convex boundary can
+bridge unscanned gaps. Multi-patch networks, automatic layout and whole-part
+reconstruction remain open. Real-scanner fit quality is unvalidated. See
+[surface fitting](surface-fitting.md).
+
+
+## CAD-style saved control panel — 24 November 2026
+
+The saved workspace now has labelled SVG tool palettes, one active property
+inspector and a fixed task-action dock. The stacked disclosures have been removed.
+Brush/lasso, cut, crop/base, smoothing, islands, named regions and restore are
+individual Cleanup tools; mesh generation, fitting, thickness and reprocessing
+are individual Mesh tools. Available exports are grouped by output type, with
+separate-copy creation moved into Export. The original command elements/handlers
+remain in use; no geometry or capture algorithm was changed for this redesign.
+
+Synthetic browser checks passed all 14 inspectors, pressed/active state, persistent
+footer actions, selection retention and orbit after painting, cut/delete/Undo,
+Frames/Align embedding, export filtering and 1920×1080 / 1366×768 / 390×844 layouts.
+The fitted-surface and thickened-shell save/export/Undo/Redo flows also passed in
+the redesigned panel. Seven existing JavaScript handler suites passed. The 35
+web-host/model-pane checks passed; CAD geometry validation remains as recorded
+above. Screenshots contain synthetic geometry only. See the
+[control panel guide](saved-controls.md).
+
+
+## Saved-control layout validation
+
+The CAD-style panel passed 35 web-host/model-pane checks and seven existing
+JavaScript tool-handler suites. Headless browser checks exercised every one of
+its 14 inspectors, shared action-button relocation, brush-to-smoothing selection
+retention and orbit, cut and crop apply/Undo, fitted STEP and cutting-shell
+preview/save/export/Undo, available-file filtering, and Frames/Align overlays.
+1920×1080, 1366×768 and 390×844 layouts were inspected. Documentation screenshots
+use synthetic geometry. The new assets are served by the running paired host.

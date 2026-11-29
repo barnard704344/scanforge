@@ -25,7 +25,12 @@ from .mesh_exports import stl_state
 WEB = Path(__file__).resolve().parent / "web"
 PORT = 8765
 FILES = {"/": ("index.html", "text/html"), "/three.module.min.js": ("three.module.min.js", "text/javascript"),
-         "/OrbitControls.js": ("OrbitControls.js", "text/javascript")}
+         "/OrbitControls.js": ("OrbitControls.js", "text/javascript"),
+         "/region-tools.js": ("region-tools.js", "text/javascript"),
+         "/thickness-tools.js": ("thickness-tools.js", "text/javascript"),
+         "/surface-fit-tools.js": ("surface-fit-tools.js", "text/javascript"),
+         "/workspace-panel.js": ("workspace-panel.js", "text/javascript"),
+         "/workspace-panel.css": ("workspace-panel.css", "text/css")}
 PLY_TYPES = {"float": "<f4", "double": "<f8", "uchar": "u1", "ushort": "<u2", "int": "<i4", "uint": "<u4",
              "char": "i1", "short": "<i2", "float32": "<f4", "float64": "<f8", "uint8": "u1", "int8": "i1",
              "uint16": "<u2", "int16": "<i2", "int32": "<i4", "uint32": "<u4"}
@@ -88,6 +93,12 @@ def mesh_version(path):
         return str(path.stat().st_mtime_ns) if path is not None else None
     except FileNotFoundError:  # an export may be retired while the browser polls
         return None
+
+
+def saved_version(ply):
+    """Cheap saved-output identity shared by the reader and command freshness guard."""
+    ply = Path(ply)
+    return f"{ply.stat().st_mtime_ns}-{mesh_version(ply.parent / 'session.json')}-{mesh_version(ply.parent / 'regions.json')}"
 
 
 def handoff_stl(path):
@@ -163,7 +174,7 @@ class FileSource:
         return self.ply.parent.name if self.ply.name == "cloud.ply" else self.ply.stem
 
     def current(self):
-        version = f"{self.ply.stat().st_mtime_ns}-{mesh_version(self.session)}"  # (session.json is written after the ply)
+        version = saved_version(self.ply)  # (session.json is written after the ply)
         with self.lock:
             if version != self.version:
                 rec = read_ply(self.ply)
@@ -172,6 +183,8 @@ class FileSource:
                 if "crop_axes" not in session:  # (saved before the crop box)
                     from . import cloud as cl
                     session["crop_axes"] = cl.saved_crop_axes(self.ply.parent, session).round(6).tolist()
+                from . import region_edit
+                session['saved_regions'] = [dict(id=v['id'], name=v['name']) for v in region_edit.regions(self.ply.parent)]
                 self.info = {"name": self.ply.parent.name, "points": len(rec), "session": session, "phase": "done"}
                 self.version = version
             editing = None
@@ -181,7 +194,13 @@ class FileSource:
                 cursor, revisions = note.get('cursor', -1), note.get('revisions', [])
                 editing = dict(source=note.get('source'), can_undo=cursor > 0,
                                can_redo=0 <= cursor < len(revisions)-1)
-            return self.version, self.payload, dict(self.info, editing=editing, **mesh_versions(self.mesh_path()))
+            from . import thickness, surface_fit
+            fitted = surface_fit.available(self.ply.parent)
+            thickening = thickness.available(self.ply.parent)
+            return self.version, self.payload, dict(self.info, editing=editing, surface_fit=fitted,
+                                                  cloud_version=mesh_version(self.ply), fitted=fitted['version'] if fitted else None,
+                                                  **{'fitted-body':fitted['version'] if fitted and fitted.get('body_available') else None}, thickening=thickening,
+                                                  thickened=thickening['version'] if thickening else None, **mesh_versions(self.mesh_path()))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -242,6 +261,13 @@ class Handler(BaseHTTPRequestHandler):
         version, payload, info = self.source.current()
         if path == "/info.json":
             return self.reply(json.dumps({"version": str(version), **info}).encode(), "application/json")
+        if path == '/regions.json':
+            from . import region_edit
+            mesh = self.source.mesh_path() if hasattr(self.source, 'mesh_path') else None
+            if mesh is None or info.get('phase') != 'done':
+                return self.send_error(404)
+            return self.reply(json.dumps(dict(name=info['name'], version=str(version),
+                                             regions=region_edit.regions(mesh.parent))).encode(), 'application/json')
         if path == "/cloud.bin":
             return self.reply(payload, "application/octet-stream")
         if path == "/cloud.ply":  # the live scan's page too (it used to give 404 there)
@@ -266,6 +292,38 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(body, 'model/stl', f'{self.source.download_name()}-surface-mm.stl')
             except (ValueError, KeyError, OSError) as error:
                 return self.send_error(400, str(error))
+        if path in ('/fitted.bin', '/fitted-body.bin', '/fitted.step', '/fitted-body.step', '/fitted-body.stl', '/fitted.json'):
+            report = info.get('surface_fit')
+            try:
+                params = parse_qs(query,keep_blank_values=True,max_num_fields=2)
+                if (set(params) != {'name','version'} or params.get('name') != [info.get('name')]
+                        or not report or params.get('version') != [report['version']]):
+                    return self.send_error(409,'The fitted surface changed; refresh before downloading')
+                if path.startswith('/fitted-body') and not report.get('body_available'):
+                    return self.send_error(404)
+                if mesh is None:
+                    return self.send_error(404)
+                artifact=mesh.with_name(path[1:].replace('.bin','.ply'))
+                body=pack_mesh(artifact) if path.endswith('.bin') else artifact.read_bytes()
+                return self.reply(body,'application/octet-stream',None if path.endswith('.bin') else f"{info['name']}-{artifact.name}")
+            except (OSError,ValueError,KeyError):
+                return self.send_error(409,'The fitted surface changed; refresh before downloading')
+        if path in ('/thickened.bin' , '/thickened.ply', '/thickened.stl', '/thickened.step'):
+            report = info.get('thickening')
+            try:
+                params = parse_qs(query, keep_blank_values=True, max_num_fields=2)
+                if (set(params) != {'name', 'version'} or params.get('name') != [info.get('name')]
+                        or not report or params.get('version') != [report['version']]):
+                    return self.send_error(409, 'The cutting shell changed; refresh before downloading')
+                if path.endswith('.step') and not report.get('step_available'):
+                    return self.send_error(404)
+                if mesh is None:
+                    return self.send_error(404)
+                artifact = mesh.with_name('thickened.ply' if path.endswith('.bin') else path[1:])
+                body = pack_mesh(artifact) if path.endswith('.bin') else artifact.read_bytes()
+                return self.reply(body, 'application/octet-stream', None if path.endswith('.bin') else f"{info['name']}-cutting-shell{artifact.suffix}")
+            except (OSError, ValueError, KeyError):
+                return self.send_error(409, 'The cutting shell changed; refresh before downloading')
         endpoint = {"/mesh.ply": "mesh", "/mesh.bin": "mesh", "/mesh.stl": "stl",
                     "/solid.bin": "solid", "/solid.ply": "solid"}.get(path)
         if endpoint and info.get(endpoint) and mesh is not None:

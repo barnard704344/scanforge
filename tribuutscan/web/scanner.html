@@ -14,14 +14,19 @@
 </section>
 <main id="workspace" hidden>
   <div class="workspace-grid">
-    <aside class="preview-column" aria-label="Coverage and camera previews">
+    <aside class="preview-column" aria-label="Depth, colour and infrared previews">
       <section class="preview-card panel">
-        <div class="panel-title"><h2 id="side-title">Coverage</h2></div>
-        <div id="side-view"><div id="coverage-pane">
-        <div class="preview-surface"><canvas id="coverage-view" width="768" height="432" aria-label="Flat scan coverage preview"></canvas></div>
-        <div id="inspection-tools" class="inspection-tools" hidden><span id="inspection-status" role="status">Loading paused scan…</span><div><button id="inspection-out" aria-label="Zoom paused scan out">−</button><button id="inspection-in" aria-label="Zoom paused scan in">+</button><button id="inspection-reset">Reset view</button><button id="inspection-retry" hidden>Retry loading</button></div></div>
-        <p id="coverage" class="coverage">Coverage is shown during a live scan</p>
-        </div></div>
+        <div class="panel-title"><h2 id="side-title">Live depth</h2></div>
+        <div id="side-view"><figure id="depth-pane" class="depth"><div class="image-wrap preview-surface"><canvas id="depth" width="552" height="345" aria-label="Depth preview; tap to select your object"></canvas><span class="image-label">DEPTH <small id="depth-fps"></small></span></div><figcaption class="distance-gauge" id="distance-gauge" data-zone="unknown">
+        <div class="distance-heading"><span>Scanner distance</span><output id="distance-value">No depth</output></div>
+        <div class="distance-track" id="distance-track" role="img" aria-label="Waiting for reliable depth">
+          <div class="distance-zones"><span>Too close</span><span>Optimal</span><span>Too far</span></div>
+          <span class="distance-marker" id="distance-marker" hidden></span>
+        </div>
+        <div class="distance-scale"><span id="distance-min">12 cm</span><span id="distance-target">Optimal: 18–30 cm</span><span id="distance-max">36 cm</span></div>
+        <p id="distance-status" class="distance-status">Waiting for a depth reading</p>
+        <p id="distance">Waiting for scanner</p>
+      </figcaption></figure></div>
       </section>
       <section class="preview-card panel">
         <div class="panel-title"><h2>Colour</h2><span class="preview-fps" id="colour-fps"></span></div>
@@ -32,17 +37,13 @@
         <div class="image-wrap preview-surface"><canvas id="ir" width="272" height="170" aria-label="Infrared preview"></canvas></div>
       </section>
     </aside>
-    <section class="camera-panel panel"><div class="panel-title"><h2 id="main-title">Camera views</h2></div>
-      <div id="main-view"><figure id="depth-pane" class="depth"><div class="image-wrap preview-surface"><canvas id="depth" width="552" height="345" aria-label="Depth preview; tap to select your object"></canvas><span class="image-label">DEPTH <small id="depth-fps"></small></span></div><figcaption class="distance-gauge" id="distance-gauge" data-zone="unknown">
-        <div class="distance-heading"><span>Scanner distance</span><output id="distance-value">No depth</output></div>
-        <div class="distance-track" id="distance-track" role="img" aria-label="Waiting for reliable depth">
-          <div class="distance-zones"><span>Too close</span><span>Optimal</span><span>Too far</span></div>
-          <span class="distance-marker" id="distance-marker" hidden></span>
-        </div>
-        <div class="distance-scale"><span id="distance-min">12 cm</span><span id="distance-target">Optimal: 18–30 cm</span><span id="distance-max">36 cm</span></div>
-        <p id="distance-status" class="distance-status">Waiting for a depth reading</p>
-        <p id="distance">Waiting for scanner</p>
-      </figcaption></figure></div>
+    <section class="camera-panel panel"><div class="panel-title"><h2 id="main-title">Captured scan</h2></div>
+      <div id="main-view"><div id="coverage-pane">
+        <div class="preview-surface"><canvas id="coverage-view" width="768" height="432" aria-label="Captured scan points: yellow means fewer observations, blue intermediate, green well captured"></canvas></div>
+        <div id="inspection-tools" class="inspection-tools" hidden><span id="inspection-status" role="status">Loading paused scan…</span><div><button id="inspection-out" aria-label="Zoom paused scan out">−</button><button id="inspection-in" aria-label="Zoom paused scan in">+</button><button id="inspection-reset">Reset view</button><button id="inspection-retry" hidden>Retry loading</button></div></div>
+        <p id="coverage" class="coverage">Coverage is shown during a live scan</p>
+        <p class="helper">Captured points · Yellow: fewer passes · Blue: building · Green: well captured</p>
+        </div></div>
       <p id="scan-hint" class="scan-hint" hidden></p>
       <div class="telemetry"><div><span>Capture</span><strong id="capture">—</strong></div><div><span>Tracking</span><strong id="tracking">—</strong></div><div><span>Geometry</span><strong id="geometry">—</strong></div></div>
       <div id="reference-panel" hidden><p class="helper">Last tracked view · match this shape and angle to recover tracking</p><canvas id="reference" width="256" height="160" aria-label="Last successfully tracked depth view"></canvas></div>
@@ -67,7 +68,7 @@
           <div class="control-body">
             <label class="inline-label">Subject<select data-setting="scene_mode"><option value="free">Head / free object</option><option value="still">Object on a table</option></select></label>
             <p id="subject-hint" class="helper">Choose Head / free object for subjects without a support surface.</p>
-            <label class="inline-label">Point spacing<select data-setting="preset"><option value="small">Fine · 0.5 mm</option><option value="medium">Medium · 1 mm</option><option value="large">Coarse · 2 mm</option></select></label>
+            <label class="inline-label">Point spacing<select data-setting="preset"><option value="detail">Detail · 0.25 mm</option><option value="small">Fine · 0.5 mm</option><option value="medium">Medium · 1 mm</option><option value="large">Coarse · 2 mm</option></select></label>
             <div class="checks"><label><input type="checkbox" data-setting="remove_base">Remove detected base</label><label><input type="checkbox" data-setting="mesh_after">Mesh after Stop</label><label><input type="checkbox" data-setting="keep_raw">Keep raw frames</label><label><input type="checkbox" data-setting="countdown">3 second countdown</label></div>
             <button data-action="continue">Continue latest saved scan</button>
             <details class="tool-group"><summary>Separate piece</summary><div class="control-body"><button id="separate" data-action="separate" disabled>Start separate piece</button><p class="helper">For disconnected areas that cannot overlap the current piece.</p></div></details>

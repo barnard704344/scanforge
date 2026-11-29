@@ -607,7 +607,7 @@ def test_frames_as_the_live_worker_gets_them_are_tracked_and_merged():
                 if sc.track_with != "gpu":
                     assert all(v is None for v in views)  # the live model view comes from the GPU tracker
                     continue
-                assert views[0] is None and all(v is not None and v.shape == (400, 640) for v in views[1:])
+                assert all(v is not None and v.shape == (400, 640) for v in views)
                 done = [int((v >= 128).sum()) for v in views[1:]]
                 thin = [int(((v >= 2) & (v < 128)).sum()) for v in views[1:]]
                 # the box: seen once at first (no part seen often enough), most of it done after a few frames
@@ -756,6 +756,13 @@ def test_markers_in_view_correct_a_solve_that_used_none():
                 err = np.linalg.inv(true_step) @ step
                 assert ok and info["markers_used"] >= 3 and np.linalg.norm(err[:3, 3]) * 1000 < 2.0, (ok, info)
                 assert sc.marker_check(xyz, marker_pts, true_step) is None  # the markers agree: nothing to do
+                # With a stale pose beyond nearest-neighbour marker matching,
+                # recovery must seed ICP directly from the global dot pattern.
+                sc.pose[:3, 3] += [.03, 0., 0.]
+                assert sc.refind_markers(xyz, marker_pts, frame.get('t'))
+                err = np.linalg.inv(truth[i]) @ sc.pose
+                assert np.linalg.norm(err[:3, 3]) * 1000 < 2., err
+                assert sc.cue['markers'] >= 3
                 break
             sc.close()
     finally:
@@ -1236,3 +1243,120 @@ def test_continue_rejects_malformed_saved_camera_metadata_cleanly():
             try:cl.Scanner.check_continue_camera(tmp)
             except ValueError as error:assert 'invalid saved camera metadata' in str(error)
             else:raise AssertionError('invalid camera metadata accepted')
+
+
+def test_automatic_aim_skips_speckles_but_does_not_jump_across_the_view():
+    rng = np.random.default_rng(2411)
+    speck = np.array([[0., 0., 200.]])
+    object_points = np.c_[rng.uniform(12, 25, 600), rng.uniform(-10, 10, 600), np.full(600, 220.)]
+    xyz = np.concatenate([speck, object_points])
+    pix = np.c_[640 + xyz[:, 0] * 4, 400 + xyz[:, 1] * 4]
+    chosen = cl.centre_piece(xyz, pix, (800, 1280))
+    assert not chosen[0] and chosen[1:].all()
+    assert not cl.centre_piece(xyz, pix + [400, 0], (800, 1280)).any()
+    assert cl.centre_piece(xyz, pix, (800, 1280), at=(640, 400)).sum() == 1
+    assert not cl.centre_piece(xyz, pix, (800, 1280), at=(100, 100)).any()
+    assert not cl.centre_piece(xyz[:0], pix[:0], (800, 1280)).any()
+
+
+def test_inferred_base_cannot_erase_the_target_flat_face():
+    rng = np.random.default_rng(2412)
+    # A broad face reaching the image edge with a raised feature: geometrically
+    # plausible as a support plane, but the user is aiming at the face itself.
+    face = np.c_[rng.uniform(-180, 180, 10000), rng.uniform(-100, 100, 10000), np.full(10000, 260.)]
+    raised = np.c_[rng.uniform(25, 40, 1000), rng.uniform(-10, 10, 1000), np.full(1000, 245.)]
+    xyz = np.concatenate([face, raised])
+    pix = np.c_[640 + xyz[:, 0] * 4, 400 + xyz[:, 1] * 4]
+    assert cl.support_plane(xyz, np.random.default_rng(0), pix, (800, 1280)) is not None
+    keep, plane = cl.isolate_mask(xyz, pix, (800, 1280), np.random.default_rng(0))
+    assert plane is None and keep[:len(face)].mean() > .99
+    tracked = np.arange(len(xyz)) < len(face)
+    from tribuutscan.scene import Scene
+    scene = Scene('still', np.random.default_rng(0))
+    for _ in range(5):
+        scene.observe(xyz, pix, (800, 1280), np.eye(4), tracked)
+    assert scene.plane is None
+
+
+def test_recovery_pick_with_no_depth_does_not_snap_to_a_neighbour():
+    scanner = cl.Scanner('small', log=lambda m: None)
+    xyz = np.array([[0., 0., 250.], [2., 0., 250.]])
+    pix = np.array([[640, 400], [648, 400]])
+    scanner.pick('depth', (100, 100))
+    assert scanner.take_pick(0, xyz, pix) is None
+    assert scanner.stats.get('picks', 0) == 0
+    scanner.pick('depth', (643, 400))
+    assert scanner.take_pick(1, xyz, pix) == (640., 400.)
+    scanner.discard()
+
+
+def test_automatic_aim_prefers_substantial_body_over_nearer_rim_fragments():
+    rng = np.random.default_rng(2413)
+    # All components are within the aim area. The nearest two are valid depth,
+    # not single-pixel noise, but too small to represent the nearby object body.
+    parts = [np.c_[rng.uniform(a, b, n), rng.uniform(-3, 3, n), np.full(n, z)]
+             for a, b, n, z in [(14, 16, 39, 210), (18, 20, 500, 240), (22, 25, 3500, 270)]]
+    xyz = np.concatenate(parts)
+    pix = np.c_[640 + xyz[:, 0] * 4, 400 + xyz[:, 1] * 4]
+    chosen = cl.centre_piece(xyz, pix, (800, 1280))
+    assert not chosen[:539].any() and chosen[539:].all()
+    manual = cl.centre_piece(xyz, pix, (800, 1280), at=(700, 400))
+    assert manual[:39].all() and not manual[39:].any()
+
+
+def test_automatic_aim_sees_body_below_centre_instead_of_the_pen_above_it():
+    rng = np.random.default_rng(2414)
+    fragment = np.c_[rng.uniform(-3, 3, 267), rng.uniform(-3, 3, 267), np.full(267, 220.)]
+    body = np.c_[rng.uniform(-30, 30, 4600), rng.uniform(32, 80, 4600), np.full(4600, 245.)]
+    xyz = np.concatenate([fragment, body])
+    pix = np.c_[640 + xyz[:, 0] * 4, 400 + xyz[:, 1] * 4]
+    chosen = cl.centre_piece(xyz, pix, (800, 1280))
+    assert not chosen[:267].any() and chosen[267:].all()
+    manual = cl.centre_piece(xyz, pix, (800, 1280), at=(640, 400))
+    assert manual[:267].all() and not manual[267:].any()
+
+
+def test_automatic_aim_does_not_trade_the_object_for_a_larger_distant_background():
+    rng = np.random.default_rng(2415)
+    subject = np.c_[rng.uniform(-10, 10, 1000), rng.uniform(-10, 10, 1000), np.full(1000, 330.)]
+    background = np.c_[rng.uniform(-50, 50, 10000), rng.uniform(-38, -34, 10000), np.full(10000, 500.)]
+    xyz = np.concatenate([subject, background])
+    pix = np.c_[640 + xyz[:, 0] * 4, 400 + xyz[:, 1] * 4]
+    chosen = cl.centre_piece(xyz, pix, (800, 1280))
+    assert chosen[:1000].all() and not chosen[1000:].any()
+
+
+def test_coverage_is_full_volume_after_fusion_and_throttled_without_changing_tracker_reference():
+    from types import SimpleNamespace as NS
+    from unittest.mock import Mock
+    reference = object()
+    sequence = []
+    codes = np.full((4, 8), 80, np.uint8)
+    state = NS(live_view=True, gpu_fused=0, pose=np.eye(4))
+    def feed(frame, index):
+        sequence.append('fuse')
+        state.gpu_fused += 1
+        state.view_codes = None
+        return True
+    def ghost(*args):
+        assert sequence[-1] == 'fuse'
+        sequence.append('coverage')
+        state.gpu.ref = object()
+        return codes.copy()
+    state._feed = feed
+    density = np.full_like(codes, 128)
+    state.gpu = NS(ref=reference, ghost=Mock(side_effect=ghost),
+                   observation_preview=Mock(return_value=density))
+    state.gpu_base = lambda: None
+    state.preview_weight = lambda: 4.
+    assert cl.Scanner.feed(state, {'t': 1.}, 0)
+    first = state.view_codes
+    assert state.gpu.ref is reference and first is not None
+    assert state.view_density is density
+    state.gpu.observation_preview.assert_called_once_with(None, 4.)
+    cl.Scanner.feed(state, {'t': 1.1}, 1)
+    assert state.view_codes is first and state.gpu.ghost.call_count == 1
+    assert state.view_density is density and state.gpu.observation_preview.call_count == 1
+    cl.Scanner.feed(state, {'t': 1.3}, 2)
+    assert state.view_codes is not first and state.gpu.ghost.call_count == 2
+    assert state.gpu.ref is reference

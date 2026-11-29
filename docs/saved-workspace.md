@@ -8,14 +8,14 @@ Use **Scan Library** in the header to return to that card. Display names and
 related versions are managed in the [library](scan-library.md); folder IDs and
 recording links remain stable when a name changes.
 
-![Saved-scan workspace showing synthetic test geometry](images/saved-workspace.png)
+![Saved-scan workspace showing synthetic test geometry](images/saved-control-panel.png)
 
 *All screenshots here use synthetic sessions, not private scanner data.*
 
 ## View
 
 Inspect the point cloud, generated mesh or printable solid. Drag to orbit,
-right-drag to pan and scroll to zoom. **Fit model to view**, **Front**, **Right**
+right-drag to pan and scroll to zoom. **Fit view**, **Front**, **Right**
 and **Top** provide useful starting views. Choose camera colour, grey, height or
 observation colouring. Coverage reflects observed points, not unseen surfaces.
 
@@ -58,7 +58,7 @@ free-object scans with matching range and calibration **before** lasso cleanup.
 
 ## Editing copies and history
 
-**Save edited copy** creates a new `*-edit-*-scan` session. The first cleanup or
+**Export → Save separate copy** creates a new `*-edit-*-scan` session. The first cleanup or
 mesh/processing action on an original also creates this copy automatically.
 Original files remain unchanged. Copies retain frame data and references to raw
 recordings; they do not duplicate the raw recordings, so keep those sources.
@@ -79,14 +79,17 @@ capture session. Use an original capture for further scanning, then edit its out
 
 ## Cleanup
 
+Use the [CAD-style control panel](saved-controls.md): choose a labelled icon tool,
+adjust its properties, then use the fixed task actions at the bottom.
+
 ![Lasso cleanup preview on synthetic test geometry](images/saved-cleanup.png)
 
 1. Orbit to an angle that separates the unwanted region from the wanted surface.
-2. Choose **Draw lasso selection**. The view changes to points and camera movement
+2. Choose **Cleanup → Lasso**. The view changes to points and camera movement
    pauses while selecting.
 3. Draw around the unwanted points. Selected displayed points turn pink, with a
    count in the panel.
-4. Choose **Delete selected region** to save the cleanup, or **Cancel selection**
+4. Choose **Delete** to save the cleanup, or **Clear**
    to release the camera without deleting anything.
 
 Deletion immediately hides the selected points as a pending preview. Wait for the
@@ -98,15 +101,14 @@ retained, and the saved cleanup rule also applies to later mesh generation.
 
 **Selection goes through all surfaces along the viewing direction**, not just the
 frontmost surface. Check the highlighted region before deleting, and use Undo
-if needed. Up to 32 lasso regions are retained per editing session. **Clear all
-lasso cleanup** restores regions removed by lassos, while leaving crop settings.
+if needed. Up to 32 deletion regions are retained per editing session. **Cleanup → Restore → Restore regions** restores deleted brush, lasso and primitive regions, while leaving crop settings.
 
 Lasso regions are saved in world space and filter point-cloud output and regenerated
 mesh surfaces. They do not destroy the raw depth recordings. Align and optimise
 first: pose optimisation is refused while lasso regions exist, because moving the
 geometry would change where those regions cut it. Clear or undo cleanup first.
 
-**Adjust crop box** keeps the geometry inside its six adjustable faces. **Clear
+**Cleanup → Crop / base** keeps the geometry inside its six adjustable faces. **Clear
 crop** restores the pre-crop extent. **Remove base / Keep base** use the detected
 support plane when the scan has one. These operations also use the editable copy
 and persistent history. Rebuild a mesh after lasso or base cleanup.
@@ -118,6 +120,16 @@ use **Mesh → Generate mesh** when ready, rather than waiting for an automatic
 remesh during the crop. Older sessions without a fused-state file use the slower
 frame-restore fallback once. The completion message waits for updated points to
 reload in the viewport.
+
+### Brush, primitive cuts, named regions and smoothing
+
+**Paint selection** adds depth-local spherical regions; Shift-drag erases selection.
+Finish painting to orbit. Expand the primitive controls for plane, box and cylinder
+cuts, or save a named region for reuse. All use the shared pink selection and
+editing-copy history. **Local surface smoothing** applies only to the generated
+mesh and preserves selection rims, open boundaries and sharp edges. Rebuilding a
+mesh replaces smoothing. See [local cleanup](local-cleanup.md) for controls,
+units, persistence, export behaviour and limitations.
 
 ## Floating mesh islands
 
@@ -139,6 +151,23 @@ generate them again before exporting. If reconstructing a closed solid crosses a
 deleted lasso region, the cleaned surface is exported instead, with closure marked
 false. Do not assume every STL is watertight or suitable for printing.
 
+### Fit smooth CAD surfaces
+
+**Cleanup → Fit CAD surface to selection** carries a brush/lasso region into
+**Mesh → Fit CAD surface**. Fit a plane or cubic B-spline, inspect held-out height
+errors and optionally thicken the fitted skin into a smooth 5 mm CAD cutting body.
+Save STEP, reload its settings and use Undo/Redo. See
+[surface fitting](surface-fitting.md) for convex-boundary, error-metric and
+single-patch limitations.
+
+### Thicken surface for CAD
+
+**Mesh → Thicken surface** previews a closed shell with a 5 mm default thickness,
+normal/reverse/both-side directions and optional CAD detail reduction. Save an
+editing copy, then export the separate cutting-shell STL or optional FreeCAD STEP.
+Undo/Redo restores the shell and exports. See [cutting shells](cutting-shell.md)
+for accuracy, topology, CAD subtraction and invalidation limits.
+
 ## Export
 
 Download the point cloud, surface mesh, available STL or coloured solid, or save
@@ -149,9 +178,10 @@ the slicer. Saving a PNG does not save the processing session or raw recordings.
 If no saved printable STL exists, **Surface mesh · STL (mm)** exports the current
 surface directly. It keeps any holes in that surface. See [STL export](cad-handoff.md).
 
-This release adds lasso/crop cleanup, previewed mesh-island removal, integrated
-alignment and surface STL export. Hole-repair brushes, measurement/section
+This release includes brush/lasso selections, primitive cuts, named regions, local
+smoothing, crop cleanup, previewed mesh-island removal, integrated alignment and
+surface STL export. Hole-repair brushes, measurement/section
 tools and CAD deviation maps
-and native reverse engineering remain future work; see the [proposed roadmap](roadmap.md).
+and multi-patch/whole-part reverse engineering remain future work; see the [proposed roadmap](roadmap.md).
 Synthetic automated and browser checks
 do not replace validation on real scans.

@@ -14,7 +14,7 @@ from . import alignment, cleanup, mesh_exports, view3d
 MARKER = '.editing.json'
 HISTORY = '.edit-history'
 LIMIT = 6
-EXTENSIONS = {'.ply', '.stl', '.json', '.npz', '.csv', '.txt', '.zip'}
+EXTENSIONS = {'.ply', '.stl', '.json', '.npz', '.csv', '.txt', '.zip', '.step'}
 
 
 def files(directory):
@@ -114,13 +114,15 @@ def delete_region(directory, rule):
     keep = cleanup.keep(xyz * [1000, -1000, -1000], [rule])
     removed = int((~keep).sum())
     if not removed:
-        raise ValueError('No saved points are inside this selection. Draw a new lasso and try again')
+        raise ValueError('No saved points are inside this selection. Choose a new region and try again')
     # Preserve every saved point attribute, including normals and observation counts.
     payload = path.read_bytes()
     header = payload[:payload.index(b'end_header\n') + len(b'end_header\n')]
     if b'element face ' in header:
-        raise ValueError('Lasso cleanup requires a point-cloud session')
+        raise ValueError('Region deletion requires a point-cloud session')
     count = int(keep.sum())
+    if not count:
+        raise ValueError('This selection removes the entire scan; select a smaller region')
     header = re.sub(rb'(?m)^element vertex \d+$', f'element vertex {count}'.encode(), header, count=1)
     path.write_bytes(header + rec[keep].tobytes())
     policy.write_text(json.dumps(rules + [rule]))
@@ -215,6 +217,15 @@ def edit(directory, operation, rule=None, box=None):
         if operation.startswith('frame-'):
             from . import frame_editor
             message = frame_editor.edit(stage, operation, rule)
+        elif operation == 'fit-surface':
+            from . import surface_fit
+            message = surface_fit.apply(stage, rule)
+        elif operation == 'thicken':
+            from . import thickness
+            message = thickness.apply(stage, rule)
+        elif operation in ('save-region', 'remove-region', 'smooth-region'):
+            from . import region_edit
+            message = region_edit.apply(stage, operation, rule)
         elif operation == 'remove-islands':
             from . import islands
             message = islands.apply(stage, rule)
@@ -223,7 +234,7 @@ def edit(directory, operation, rule=None, box=None):
         elif operation in ('crop', 'crop-off') and (stage / 'cloud_state.npz').is_file():
             message = crop_saved(stage, operation, box)
         else:
-            if operation in ('optimise', 'small', 'medium', 'large') and (stage / 'frame-edits.json').exists():
+            if operation in ('optimise', 'detail', 'small', 'medium', 'large') and (stage / 'frame-edits.json').exists():
                 raise ValueError('Reset frame edits before changing spacing or optimising; meshing the retained frames is available')
             from . import cloud, optimise
             scanner = cloud.Scanner.restore(stage)
@@ -231,7 +242,7 @@ def edit(directory, operation, rule=None, box=None):
                 if operation == 'reset-cleanup':
                     scanner.cleanup = []
                     scanner.save(stage)
-                    message = 'Lasso cleanup cleared; rebuild the mesh when ready'
+                    message = 'Deleted regions cleared; rebuild the mesh when ready'
                 else:
                     if operation == 'optimise' and scanner.cleanup:
                         raise ValueError('Clear or undo lasso cleanup before optimising poses, then clean up again')

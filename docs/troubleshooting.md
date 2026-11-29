@@ -49,6 +49,49 @@ it is not a current reading. Missing current distance can result from missing
 depth or an invalid selection. Reset aim and select the subject again if needed.
 If the gauge itself is absent, refresh the browser after checking host version.
 
+## Small object is missed or tracking starts on the desk
+
+For missing fine detail, try **Scan → Point spacing → Detail · 0.25 mm** when the
+object already has reliable depth. The extra output sampling cannot fix absent
+depth. If close-range previews contain holes or only a thin fragment, check the
+near/far-limit guidance and the whole object's depth extent. A median reading in
+the target band can coexist with parts outside the usable window.
+
+During lost tracking, check the marker-depth count. Three visible dots with no
+usable depth cannot establish a 3D marker pose. Use several well-spaced round
+reflective targets on measured surfaces and retain overlap while changing angle.
+On GPU tracking, the recovery scheduler can match their recorded 3D pattern
+directly after tracking fails. It needs a unique arrangement of at least three
+previously observed markers, usable current depth and overlap with the captured
+model; visible circles alone are not enough. See [tracking recovery](tracking-recovery.md).
+
+Use Close range and check that the object has real depth, then click its surface
+in Depth before starting. The **Small** preset selects 0.5 mm point spacing; it
+does not change the camera range or guarantee tracking on a small, flat or
+featureless subject. Check the outline belongs to the object, especially when
+another object is nearby.
+
+Automatic aim searches within a quarter of the image's shorter dimension around
+the centre and skips tiny disconnected speckles (200 pixels at 1280×800).
+When several disconnected surfaces are nearby, it takes the nearest component
+with at least a quarter of the largest nearby component's point count, comparing
+components within 35% of the nearest substantial component's depth. This
+prevents a small rim fragment from becoming the entire starting model while
+the object's main body is visible beside it, while preserving a smaller object
+in front of a larger, distant background. Explicit picks retain priority.
+A manual depth pick requires depth within 24 full-resolution pixels and does
+not jump to a distant object. Starting requires a fresh depth outline, and uses
+a real depth pixel on that outlined component for both automatic and manual aim,
+rather than choosing again at the image centre. Clear a pick to return to
+automatic aiming. During recovery, clicks
+without nearby depth are rejected rather than redirected to another surface.
+
+New support-plane guesses cannot remove most of the tracked target or the
+surface immediately under the aim. This protects broad, flat object faces that
+previously could be mistaken for a table. Confirmed support planes still apply.
+The change corrects segmentation; tracking still needs overlapping depth with
+enough distinctive shape. Preserve raw recordings when reporting remaining loss.
+
 ## Open scan does nothing or opens the wrong take
 
 Refresh the capture page to load the current browser code. In **Files → Open Scan
@@ -95,8 +138,9 @@ refresh the browser to load both Python and browser changes.
 
 Lasso selection goes through the model, including surfaces behind the visible
 ones. Inspect the pink selection before deleting. **Undo** restores the previous
-editing state; **Clear all lasso cleanup** removes all lasso rules while retaining
-crop settings. Align and optimise before lasso cleanup; clear or undo the cleanup
+editing state; **Cleanup → Restore → Restore regions** removes all lasso, brush and primitive deletion rules while retaining
+crop settings. Brush spheres can include both sides of thin walls: reduce their
+radius for close surfaces. Align and optimise before geometric deletion; clear or undo the cleanup
 before changing poses. Editing history survives refresh/restart, with up to five
 undo steps. The original capture and its raw recordings remain separate.
 

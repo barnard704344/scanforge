@@ -16,9 +16,18 @@ RADII = (4, 6, 9, 13)  # dot radius in pixels to look for (at 1280x800, about 15
 MIN_CONTRAST = 60  # dot minus ring brightness, 0-255. Shaded markers (~40) are missed: below
                    # ~60 key labels, logos and highlights look the same, so reliability wins.
 MAX_TINT = 60  # dots are near-white: mean (max - min) over RGB; only checked when colour is given
+MAX_TINT_SHARE = 0.35  # tolerate the camera's moderate colour cast on bright white retroreflectors
 MIN_DOT = 80  # the dot itself must be at least this bright
 MAX_ELONGATION = 3.0  # dot long axis / short axis; a tilted marker is an ellipse, slivers are longer
 MIN_RING_DARK = 0.9  # share of the band just outside the dot that must be dark
+
+
+def near_white(pixels):
+    pixels = np.asarray(pixels, np.int16).reshape(-1, 3)
+    if not len(pixels):
+        return False
+    high = pixels.max(1)
+    return float((high - pixels.min(1)).mean()) <= max(MAX_TINT, float(high.mean()) * MAX_TINT_SHARE)
 
 
 def box_means(img, half):
@@ -71,7 +80,7 @@ def detect(gray, radii=RADII, rgb=None):
         if rgb is not None:
             k = max(1, int(0.6 * rr))
             dot = rgb[y - k:y + k + 1, x - k:x + k + 1].reshape(-1, 3).astype(np.int16)
-            if (dot.max(1) - dot.min(1)).mean() > MAX_TINT:
+            if not near_white(dot):
                 continue
         found.append((cx, cy, rr, float(best[y, x])))
     return found
@@ -152,8 +161,8 @@ def point_contrast(gray, x, y, r):
     return dot - ring if dot >= MIN_DOT else 0.0
 
 
-def detect_fast(luma, rgb=None):
-    """Like detect_half, ~10x faster with OpenCV: bright blobs from a background-subtracted threshold
+def detect_fast(luma, rgb=None, yuyv=None):
+    """Find stickers with OpenCV: bright blobs from a background-subtracted threshold
     and connected components are the candidates; each still passes refine()'s checks (round, filled,
     dark ring all round, not tiny) and the white check when colour is given. Falls back to
     detect_half without OpenCV. luma: (H, W) uint8 brightness of the colour image."""
@@ -161,7 +170,10 @@ def detect_fast(luma, rgb=None):
         import cv2
     except ImportError:
         return detect_half(rgb if rgb is not None else np.repeat(luma[..., None], 3, axis=2))
-    g = np.ascontiguousarray(luma[::2, ::2]).astype(np.float32)
+    # Keep the established minimum sticker size: tiny detections on real scans
+    # have unstable depth and can reject an otherwise well-aligned pose.
+    full = np.ascontiguousarray(luma).astype(np.float32)
+    g = np.ascontiguousarray(full[::2, ::2])
     bright = ((g > MIN_DOT) & (g - cv2.blur(g, (25, 25)) > MIN_CONTRAST / 2)).astype(np.uint8)
     n, _, stats, centres = cv2.connectedComponentsWithStats(bright, connectivity=8)
     lo, hi = HALF_RADII[0], 3 * HALF_RADII[-1]
@@ -177,16 +189,25 @@ def detect_fast(luma, rgb=None):
         ix, iy = int(round(cx)), int(round(cy))
         if point_contrast(g, ix, iy, r) < MIN_CONTRAST:  # same test as score(): dot vs brightest ring patch
             continue
-        fx, fy, rr, elongation, ring_dark = refine(g, ix, iy, r)
-        if elongation > MAX_ELONGATION or ring_dark < MIN_RING_DARK or rr < lo:
+        # Fit centres at sensor resolution: subpixel stability matters when
+        # these points pin a pose.
+        fx, fy, rr, elongation, ring_dark = refine(full, 2 * ix, 2 * iy, 2 * r)
+        if elongation > MAX_ELONGATION or ring_dark < MIN_RING_DARK or rr < 2 * lo:
             continue
-        if rgb is not None:
+        if rgb is not None or yuyv is not None:
             kk = max(1, int(0.6 * rr))
-            X, Y = int(round(2 * fx)), int(round(2 * fy))
-            dot = rgb[Y - 2 * kk:Y + 2 * kk + 1:2, X - 2 * kk:X + 2 * kk + 1:2].reshape(-1, 3).astype(np.int16)
-            if len(dot) and (dot.max(1) - dot.min(1)).mean() > MAX_TINT:
+            X, Y = int(round(fx)), int(round(fy))
+            ys = np.arange(max(0, Y - kk), min(luma.shape[0], Y + kk + 1), 2)
+            xs = np.arange(max(0, X - kk), min(luma.shape[1], X + kk + 1), 2)
+            xx, yy = np.meshgrid(xs, ys)
+            if rgb is not None:
+                dot = rgb[yy, xx].reshape(-1, 3).astype(np.int16)
+            else:
+                from .image import yuyv_pixels
+                dot = yuyv_pixels(yuyv, luma.shape[1], xx.ravel(), yy.ravel()).astype(np.int16)
+            if not near_white(dot):
                 continue
-        found.append((2 * fx, 2 * fy, 2 * rr, float(g[int(round(fy)), int(round(fx))])))
+        found.append((fx, fy, rr, float(luma[int(round(fy)), int(round(fx))])))
     return found
 
 
@@ -201,6 +222,13 @@ def locate(depth, found):
     from .calib import CAMERA
     h, w = depth.shape
     out = []
+
+    def dot_location(win, dist, rd, u, v):
+        values = CAMERA.depth_mm(win[(dist <= 0.8 * rd) & (win > 0)])
+        if len(values) < DOT_MIN_PX or np.ptp(np.percentile(values, [10, 90])) > 4 * RING_MAX_RMS_MM:
+            return None
+        return CAMERA.backproject(u, v, float(np.median(values))), None
+
     for x, y, r, _ in found:
         u0, v0 = CAMERA.depth_px(x, y)
         if CAMERA.colour is not None:  # calibrated: redo at the marker's own distance (parallax)
@@ -219,19 +247,17 @@ def locate(depth, found):
         dist = np.hypot(uu - u0, vv - v0)
         ring = (dist >= RING[0] * rd) & (dist <= RING[1] * rd) & (win > 0)
         if ring.sum() < RING_MIN_PX:
-            dot = (dist <= 0.8 * rd) & (win > 0)  # fallback: the dot's own depth (usually present here)
-            if dot.sum() >= DOT_MIN_PX:
-                point = CAMERA.backproject(u0, v0, float(np.median(CAMERA.depth_mm(win[dot]))))
-                out.append((point, None))
-            else:
-                out.append(None)
+            out.append(dot_location(win, dist, rd, u0, v0))
             continue
         pts = CAMERA.backproject(uu[ring], vv[ring], CAMERA.depth_mm(win[ring]))
         centre = pts.mean(0)
         _, sv, vt = np.linalg.svd(pts - centre, full_matrices=False)
         normal = vt[2]
         if sv[2] / np.sqrt(len(pts)) > RING_MAX_RMS_MM:
-            out.append(None)  # not flat: the marker sits on an edge or the depth is noisy
+            # A curved support or a depth discontinuity in the outer ring need
+            # not invalidate the marker's own coherent centre depth. Require
+            # a well-populated, tight dot; never substitute another surface.
+            out.append(dot_location(win, dist, rd, u0, v0))
             continue
         ray = CAMERA.backproject(u0, v0, 1.0)
         point = ray * (normal @ centre) / (normal @ ray)
