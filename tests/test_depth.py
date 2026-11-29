@@ -127,3 +127,26 @@ def test_a_lazy_frame_decodes_its_depth_when_asked_and_pickles():
     assert type(copy) is depth.LazyFrame and "depth" not in copy
     want = depth.decode_depth(buf, w, h, w * 14 // 8)
     assert np.array_equal(frame["depth"], want) and "depth" in frame and np.array_equal(copy["depth"], want)
+
+
+def test_packed_windows_are_windows_of_the_full_decode():
+    """markers.locate's patches decoded straight from a live frame's packed bytes (depth.PackedWindows):
+    the full decode's values, garbled rows cleared, at any offset and edge, in 10 and 14 bits."""
+    from tribuutscan import depth
+    clean, bad = garbled_frame()
+    h, w = clean.shape
+    rng = np.random.default_rng(5)
+    for frame in (clean, bad):
+        for encode, bits, values in ((depth.encode_y10, 10, frame), (depth.encode_y14, 14, frame * 16 + 8)):
+            buf = encode(values)
+            full = depth.decode_depth(buf, w, h, w * bits // 8)
+            _, cleared = depth.decode_strided(buf, w, h, w * bits // 8)
+            windows = depth.PackedWindows({"depth_raw": buf, "bytesperline": w * bits // 8, "cleared": cleared,
+                                           "shape": (h, w)})
+            assert windows.shape == (h, w)
+            cuts = [(0, h, 0, w), (h - 3, h + 5, w - 2, w + 9), (5, 5, 7, 7)]
+            cuts += [tuple(int(v) for v in (a, a + rng.integers(1, 30), b, b + rng.integers(1, 30)))
+                     for a, b in zip(rng.integers(0, h, 20), rng.integers(0, w, 20))]
+            for v0, v1, u0, u1 in cuts:
+                got = windows[v0:v1, u0:u1]
+                assert got.dtype == full.dtype and np.array_equal(got, full[v0:v1, u0:u1]), (bits, v0, v1, u0, u1)

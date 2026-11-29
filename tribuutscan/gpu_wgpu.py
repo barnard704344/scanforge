@@ -14,6 +14,8 @@ import wgpu
 
 from . import gpu
 
+SUPER = 4  # bricks per occupancy cell each way (PRELUDE's SUPER)
+
 PRELUDE = """
 struct Params {
   pose: mat4x4<f32>, inv_pose: mat4x4<f32>, ref_inv: mat4x4<f32>,
@@ -38,6 +40,14 @@ fn brick_index(bc: vec3<i32>) -> i32 {
   let d = vec3<i32>(P.dims.xyz);
   if (any(bc < vec3<i32>(0)) || any(bc >= d)) { return -1; }
   return bc.x + d.x * (bc.y + d.y * bc.z);
+}
+// Occupancy of SUPER^3-brick cells (16 mm at 0.5 mm voxels): 1 once any brick in the cell was touched,
+// so ray casts cross empty space a cell at a time instead of a brick at a time.
+const SUPER: i32 = 4;
+fn super_index(bc: vec3<i32>) -> i32 {  // bc inside the volume (brick_index >= 0)
+  let d = (vec3<i32>(P.dims.xyz) + vec3<i32>(SUPER - 1)) / SUPER;
+  let sc = bc / SUPER;
+  return sc.x + d.x * (sc.y + d.y * sc.z);
 }
 """
 
@@ -87,6 +97,7 @@ ALLOCATE = """
 @group(0) @binding(5) var<storage, read_write> counters: array<atomic<u32>, 4>;  // allocated, pool full, outside
 @group(0) @binding(6) var<storage, read_write> args: array<atomic<u32>, 3>;      // visible bricks, 1, 1
 @group(0) @binding(7) var<storage, read_write> bricks: array<u32>;  // the brick in each pool slot
+@group(0) @binding(8) var<storage, read_write> occupied: array<u32>;  // super_index cells touched
 fn touch(b: u32) {
   if (atomicLoad(&index[b]) == EMPTY) {
     loop {
@@ -118,8 +129,9 @@ fn main(@builtin(global_invocation_id) gs: vec3<u32>) {
   let bmm = P.vol.w * 8.0;
   for (var k = 0; k < 4; k++) {
     let pw = xform(P.pose, rc * (z0 + (z1 - z0) * f32(k) / 3.0));
-    let b = brick_index(vec3<i32>(floor((pw - P.vol.xyz) / bmm)));
-    if (b < 0) { atomicAdd(&counters[2], 1u); } else { touch(u32(b)); }
+    let bc = vec3<i32>(floor((pw - P.vol.xyz) / bmm));
+    let b = brick_index(bc);
+    if (b < 0) { atomicAdd(&counters[2], 1u); } else { occupied[super_index(bc)] = 1u; touch(u32(b)); }
   }
 }
 """
@@ -183,6 +195,7 @@ RAYCAST = """
 @group(0) @binding(2) var<storage, read> tsdfw: array<u32>;
 @group(0) @binding(3) var<storage, read_write> vout: array<vec4<f32>>;  // world xyz, camera depth (0: no hit)
 @group(0) @binding(4) var<storage, read_write> nout: array<vec4<f32>>;  // world normal, 1 if known
+@group(0) @binding(5) var<storage, read> occupied: array<u32>;  // super-brick cells ever touched (ALLOCATE)
 fn at(slot: u32, l: vec3<i32>) -> vec2<f32> {
   let packed = tsdfw[slot * 512u + u32(l.x) + 8u * u32(l.y) + 64u * u32(l.z)];
   return vec2<f32>(f32(bitcast<i32>(packed << 16u) >> 16u) / 32767.0, f32(packed >> 16u));
@@ -278,6 +291,14 @@ fn trace_pixel(g: vec2<u32>) -> bool {
     let p = o + d * t;
     let bc = vec3<i32>(floor((p - lo) / bmm));
     let b = brick_index(bc);
+    if (b >= 0 && occupied[super_index(bc)] == 0u) {  // a whole empty cell: jump to where the ray leaves it
+      let sc = vec3<f32>(bc / SUPER) + select(vec3<f32>(0.0), vec3<f32>(1.0), d > vec3<f32>(0.0));
+      let side = lo + sc * (bmm * f32(SUPER));
+      let te = select((side - o) * inv, vec3<f32>(1e30), tiny);
+      t = max(min(min(te.x, te.y), te.z), t) + 0.01;
+      prev = 2.0;
+      continue;
+    }
     var empty = b < 0;
     if (!empty) { empty = index[u32(b)] >= P.dims.w; }
     if (empty) {  // jump to where the ray leaves this brick
@@ -400,7 +421,8 @@ ICP = """
 @group(0) @binding(4) var<storage, read> nref: array<vec4<f32>>;
 @group(0) @binding(5) var<storage, read_write> partials: array<f32>;
 const NV: u32 = 32u;
-var<workgroup> sh: array<f32, 4096>;  // 128 threads x 32 values: 16 kB, WebGPU's guaranteed limit
+const WG: u32 = 128u;
+var<workgroup> sh: array<f32, 4096>;  // 32 values x 128 threads (value-major: no bank conflicts), 16 kB
 @compute @workgroup_size(128)
 fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) t: u32,
         @builtin(num_workgroups) nw: vec3<u32>) {
@@ -529,44 +551,44 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) t
     a28 += wt;
     a29 += r * r;
   }
-  sh[t * NV + 0u] = a0;
-  sh[t * NV + 1u] = a1;
-  sh[t * NV + 2u] = a2;
-  sh[t * NV + 3u] = a3;
-  sh[t * NV + 4u] = a4;
-  sh[t * NV + 5u] = a5;
-  sh[t * NV + 6u] = a6;
-  sh[t * NV + 7u] = a7;
-  sh[t * NV + 8u] = a8;
-  sh[t * NV + 9u] = a9;
-  sh[t * NV + 10u] = a10;
-  sh[t * NV + 11u] = a11;
-  sh[t * NV + 12u] = a12;
-  sh[t * NV + 13u] = a13;
-  sh[t * NV + 14u] = a14;
-  sh[t * NV + 15u] = a15;
-  sh[t * NV + 16u] = a16;
-  sh[t * NV + 17u] = a17;
-  sh[t * NV + 18u] = a18;
-  sh[t * NV + 19u] = a19;
-  sh[t * NV + 20u] = a20;
-  sh[t * NV + 21u] = a21;
-  sh[t * NV + 22u] = a22;
-  sh[t * NV + 23u] = a23;
-  sh[t * NV + 24u] = a24;
-  sh[t * NV + 25u] = a25;
-  sh[t * NV + 26u] = a26;
-  sh[t * NV + 27u] = a27;
-  sh[t * NV + 28u] = a28;
-  sh[t * NV + 29u] = a29;
-  sh[t * NV + 30u] = a30;
-  sh[t * NV + 31u] = a31;
+  sh[0u * WG + t] = a0;
+  sh[1u * WG + t] = a1;
+  sh[2u * WG + t] = a2;
+  sh[3u * WG + t] = a3;
+  sh[4u * WG + t] = a4;
+  sh[5u * WG + t] = a5;
+  sh[6u * WG + t] = a6;
+  sh[7u * WG + t] = a7;
+  sh[8u * WG + t] = a8;
+  sh[9u * WG + t] = a9;
+  sh[10u * WG + t] = a10;
+  sh[11u * WG + t] = a11;
+  sh[12u * WG + t] = a12;
+  sh[13u * WG + t] = a13;
+  sh[14u * WG + t] = a14;
+  sh[15u * WG + t] = a15;
+  sh[16u * WG + t] = a16;
+  sh[17u * WG + t] = a17;
+  sh[18u * WG + t] = a18;
+  sh[19u * WG + t] = a19;
+  sh[20u * WG + t] = a20;
+  sh[21u * WG + t] = a21;
+  sh[22u * WG + t] = a22;
+  sh[23u * WG + t] = a23;
+  sh[24u * WG + t] = a24;
+  sh[25u * WG + t] = a25;
+  sh[26u * WG + t] = a26;
+  sh[27u * WG + t] = a27;
+  sh[28u * WG + t] = a28;
+  sh[29u * WG + t] = a29;
+  sh[30u * WG + t] = a30;
+  sh[31u * WG + t] = a31;
   workgroupBarrier();
   for (var s2 = 64u; s2 > 0u; s2 = s2 >> 1u) {
-    if (t < s2) { for (var k = 0u; k < NV; k++) { sh[t * NV + k] += sh[(t + s2) * NV + k]; } }
+    if (t < s2) { for (var k = 0u; k < NV; k++) { sh[k * WG + t] += sh[k * WG + t + s2]; } }
     workgroupBarrier();
   }
-  if (t == 0u) { for (var k = 0u; k < NV; k++) { partials[wg.x * NV + k] = sh[k]; } }
+  if (t < NV) { partials[wg.x * NV + t] = sh[t * WG]; }
 }
 """
 
@@ -944,16 +966,21 @@ class Engine:
         self.depth, self.colour = buf(4 * w * h), buf(4 * w * h)
         self.vmap, self.nmap, self.rvmap, self.rnmap = (buf(16 * w * h) for _ in range(4))
         self.index, self.mark = buf(4 * layout.bricks), buf(4 * layout.bricks)
+        self.occupied = buf(4 * int(np.prod([(n + SUPER - 1) // SUPER for n in layout.dims])))  # zeroed: all empty
         self.visible = buf(4 * gpu.MAX_VISIBLE)
         self.counters = buf(16)
         self.args = buf(12, S.STORAGE | S.INDIRECT | S.COPY_DST | S.COPY_SRC)
         self.tsdfw, self.colvox = buf(4 * 512 * layout.capacity), buf(4 * 512 * layout.capacity)
         self.partials = buf(4 * gpu.ICP_GROUPS * gpu.ICP_VALUES)
+        # read back through one mappable buffer, copied in the ICP's own submission: queue.read_buffer makes a
+        # buffer and a second submission each call (~0.5 ms of a ~1 ms pass, ~9 passes a frame)
+        self.partials_out = buf(self.partials.size, S.MAP_READ | S.COPY_DST)
         self.bricks = buf(4 * layout.capacity)
         self.table = buf(4 * len(gpu.packed_triangle_table()))
         self.out = buf(MESH_BYTES)
         self.tri_count = buf(8)
         self.codes = buf(4 * ((w + 1) // 2) * h)  # up to two bytes per pixel: class and observation strength
+        self.codes_out = buf(self.codes.size, S.MAP_READ | S.COPY_DST)  # preview(later=True)'s copy
         # The last coverage ray cast, kept apart from the tracking ray casts that overwrite rvmap/rnmap each frame:
         # while the pose and the volume stand still (tracking lost), coverage re-reads it (preview kept=True)
         # with only the live frame's piece new, instead of ray casting the whole view again (~55 ms).
@@ -975,11 +1002,11 @@ class Engine:
         self.groups = {
             "maps": self._group("maps", u["frame"], self.depth, self.vmap, self.nmap),
             "allocate": self._group("allocate", u["frame"], self.depth, self.index, self.mark, self.visible, self.counters,
-                                    self.args, self.bricks),
+                                    self.args, self.bricks, self.occupied),
             "clamp": self._group("clamp", u["frame"], self.args),
             "integrate": self._group("integrate", u["frame"], self.depth, self.colour, self.index, self.visible, self.tsdfw,
                                      self.colvox),
-            "raycast": self._group("raycast", u["ray"], self.index, self.tsdfw, self.rvmap, self.rnmap),
+            "raycast": self._group("raycast", u["ray"], self.index, self.tsdfw, self.rvmap, self.rnmap, self.occupied),
             "model_normals": self._group("model_normals", u["ray"], self.rvmap, self.rnmap),
             "icp": self._group("icp", u["icp"], self.vmap, self.nmap, self.rvmap, self.rnmap, self.partials),
             "preview": self._group("preview", u["view"], self.index, self.tsdfw, self.rvmap, self.rnmap, self.vmap,
@@ -994,6 +1021,7 @@ class Engine:
             self.queries = dev.create_query_set(type="timestamp", count=16)
             self.stamps = buf(8 * 16, S.QUERY_RESOLVE | S.COPY_SRC)
         self.frames = self.empty = 0
+        self.ray_key = None  # the arguments of the ray cast the model maps hold (raycast reuse)
         self.gpu_ms = {}
         self.tick_ns = 1.0  # WebGPU timestamps should be ns; wgpu-native hands Vulkan's raw ticks (calibrate_ticks)
 
@@ -1078,6 +1106,7 @@ class Engine:
         self._run([("prep_clean", img), ("prep_erode", img), ("prep_finish", img), *remap, ("maps", img),
                    ("allocate", self._image_groups(gpu.ALLOC_STRIDE)), ("clamp", (1,)), ("integrate", "indirect")])
         self.frames += 1
+        self.ray_key = None
         return True
 
     def unpack(self, packed, bytesperline, cleared=None):
@@ -1145,7 +1174,7 @@ class Engine:
     def _params(self, which, **kw):
         self.device.queue.write_buffer(self.uniform[which], 0, gpu.params(self.layout, self.K, self.size, far_mm=self.far_mm, **kw))
 
-    def _run(self, passes, repeats=1, clear=()):
+    def _run(self, passes, repeats=1, clear=(), copies=()):
         """Encode passes [(kernel, workgroups (x, y) or "indirect")] into one submission (`repeats` times
         over); GPU ms per pass (from timestamps, when the adapter has them) land in self.gpu_ms."""
         enc = self.device.create_command_encoder()
@@ -1166,6 +1195,8 @@ class Engine:
                 else:
                     cp.dispatch_workgroups(*groups)
                 cp.end()
+        for src, dst in copies:
+            enc.copy_buffer_to_buffer(src, 0, dst, 0, src.size)
         if self.timestamps:
             enc.resolve_query_set(self.queries, 0, 16, self.stamps, 0)
         self.device.queue.submit([enc.finish()])
@@ -1199,13 +1230,23 @@ class Engine:
         self._run([("maps", self._image_groups()), ("allocate", self._image_groups(gpu.ALLOC_STRIDE)), ("clamp", (1,)),
                    ("integrate", "indirect")])
         self.frames += 1
+        self.ray_key = None  # (the volume changed: the model maps are an older ray cast)
 
-    def raycast(self, pose, min_weight=gpu.RAY_MIN_WEIGHT, normal_px=0, rect=None, pixel_step=1, base=None, sample_grid=False):
+    def raycast(self, pose, min_weight=gpu.RAY_MIN_WEIGHT, normal_px=0, rect=None, pixel_step=1, base=None, sample_grid=False,
+                reuse=False):
         """Ray cast the volume from `pose` (camera -> world, mm) into the model maps (kept on the GPU);
         normals from the TSDF's gradient, or with `normal_px` from the hits that many pixels away (as
-        the frame's maps). `rect` (x0, y0, x1, y1): only those pixels, the rest of the maps cleared."""
+        the frame's maps). `rect` (x0, y0, x1, y1): only those pixels, the rest of the maps cleared.
+        reuse: nothing to do when the maps already hold this ray cast (the same arguments, no ray cast or
+        fusion since): a ray cast submitted early, so the CPU works while the GPU casts (gputrack.prefetch)."""
         if not isinstance(pixel_step, int) or pixel_step < 1 or pixel_step > 1 and normal_px:
             raise ValueError('Sparse raycasts need a positive pixel step and TSDF-gradient normals')
+        key = (np.asarray(pose, np.float64).tobytes(), float(min_weight), normal_px,
+               None if rect is None else tuple(int(v) for v in rect), pixel_step,
+               None if base is None else tuple(float(v) for v in base), bool(sample_grid))
+        if reuse and key == self.ray_key:
+            return
+        self.ray_key = key
         img = self._image_groups(pixel_step)
         plane = (0.0, 0.0, 0.0, 1.0) if base is None else tuple(base)
         model_step = pixel_step if sample_grid else 1
@@ -1229,8 +1270,13 @@ class Engine:
         cast, which was made from `ref_pose` (both camera -> world, mm). `options`: gpu.icp_sums's tukey,
         gate, area, reach_mm, stride, base."""
         self._params("icp", pose=pose, ref_inv=np.linalg.inv(ref_pose), centre=centre, **options)
-        self._run([("icp", (gpu.ICP_GROUPS,))])
-        return gpu.reduce_icp(np.frombuffer(self.device.queue.read_buffer(self.partials), np.float32))
+        self._run([("icp", (gpu.ICP_GROUPS,))], copies=[(self.partials, self.partials_out)])
+        out = self.partials_out
+        out.map_sync("READ")
+        try:
+            return gpu.reduce_icp(np.frombuffer(out.read_mapped(copy=False), np.float32))
+        finally:
+            out.unmap()
 
     def keep_coverage(self):
         """Copy the model maps of the ray cast just made into the coverage maps (preview kept=True)."""
@@ -1239,22 +1285,40 @@ class Engine:
         enc.copy_buffer_to_buffer(self.rnmap, 0, self.cnmap, 0, self.rnmap.size)
         self.device.queue.submit([enc.finish()])
 
-    def preview(self, pose, base=(0.0, 0.0, 0.0, 1.0), min_weight=4.0, step=2, observations=False, kept=False):
+    def preview(self, pose, base=(0.0, 0.0, 0.0, 1.0), min_weight=4.0, step=2, observations=False, kept=False,
+                later=False):
         """The live view (gpu.preview_codes) from the last ray cast, made from `pose` (camera -> world, mm),
         and the last frame's maps: uint8 (h // step, w // step). `base`: (n, c), the surface above it.
-        kept: from the coverage maps keep_coverage saved instead of the last ray cast."""
+        kept: from the coverage maps keep_coverage saved instead of the last ray cast. later: submitted
+        only, the codes copied aside in the same submission; returns a function that waits for them (if the
+        GPU is not done yet) and returns the result, so the CPU goes on meanwhile. One at a time."""
         self._params("view", pose=pose, min_weight=min_weight, stride=step, base=tuple(float(v) for v in base),
                      reach_mm=2.0 if observations == 'both' else float(bool(observations)))
         w, h = self.size
         ow, oh = w // step, h // step
         per_word = 2 if observations == 'both' else 4
         pw = (ow + per_word - 1) // per_word
-        self._run([("preview_kept" if kept else "preview", ((pw + 15) // 16, (oh + 15) // 16))])
-        words = np.frombuffer(self.device.queue.read_buffer(self.codes, 0, 4 * pw * oh), np.uint32)
-        raw = words.view(np.uint8).reshape(oh, 4 * pw)
-        if observations == 'both':
-            return raw[:, :2*ow:2].copy(), raw[:, 1:2*ow:2].copy()
-        return raw[:, :ow].copy()
+        kernel = ("preview_kept" if kept else "preview", ((pw + 15) // 16, (oh + 15) // 16))
+
+        def result(words):
+            raw = np.frombuffer(words, np.uint32).view(np.uint8).reshape(oh, 4 * pw)
+            if observations == 'both':
+                return raw[:, :2*ow:2].copy(), raw[:, 1:2*ow:2].copy()
+            return raw[:, :ow].copy()
+        if not later:
+            self._run([kernel])
+            return result(self.device.queue.read_buffer(self.codes, 0, 4 * pw * oh))
+        out = self.codes_out
+        self._run([kernel], copies=[(self.codes, out)])
+        promise = out.map_async("READ")
+
+        def collect():
+            promise.sync_wait()
+            try:
+                return result(out.read_mapped(0, 4 * pw * oh))
+            finally:
+                out.unmap()
+        return collect
 
     def mesh(self, min_weight=4, max_tris=None):
         """(vertices world mm, triangles, colours) of the surface where all eight voxels of a cube were
@@ -1328,10 +1392,11 @@ class Engine:
         q.write_buffer(self.index, 0, empty)
         q.write_buffer(self.mark, 0, empty)
         enc = self.device.create_command_encoder()
-        for b in (self.tsdfw, self.colvox, self.counters):
+        for b in (self.tsdfw, self.colvox, self.counters, self.occupied):
             enc.clear_buffer(b)
         q.submit([enc.finish()])
         self.frames = self.empty = 0
+        self.ray_key = None
 
     def close(self):
         """Give the GPU memory back now (200-700 MB). wgpu-py's device and queue refer to each other, so a

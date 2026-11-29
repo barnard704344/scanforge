@@ -27,6 +27,7 @@ from pathlib import Path
 import numpy as np
 
 from . import frames as fr
+from . import depth as depth_mod
 from . import markers
 from . import pointcloud as pc
 from . import prep
@@ -898,10 +899,13 @@ class Scanner:
         well over the usual frame time (a recovery search, a re-check) it waits for a cheaper one, up to
         COVERAGE_MAX_DEFER_S; ordinary frames keep its rate however slow the machine. While the
         pose and the volume stand still (lost, or confirming nothing new), its last ray cast is re-read and
-        only the live piece is redrawn."""
+        only the live piece is redrawn. On the GPU tracker (coverage_later) a coverage is submitted and
+        collected on the next frame, so that frame's own CPU work runs while the GPU casts the whole view (the
+        view is a frame late; while none has been shown yet, the first is waited for)."""
         started = time.perf_counter()
         merged = self._feed(frame, index)
         if self.live_view and self.gpu is not None and self.gpu_fused:
+            Scanner.collect_coverage(self)
             stamp = frame.get("t")
             now = float(stamp) if stamp is not None and np.isfinite(stamp) else time.perf_counter()
             previous = getattr(self, "coverage_at", -float("inf"))
@@ -922,12 +926,19 @@ class Scanner:
                     if combined is not None:
                         key = (self.pose.tobytes(), self.gpu_fused, len(getattr(self, "pieces", ())),
                                None if base is None else (tuple(base[0]), base[1]), weight)
+                        later = {"later": True} if getattr(self.gpu, "coverage_later", False) else {}
                         if key == getattr(self, "coverage_key", None):
-                            self.coverage_codes, self.coverage_density = combined(self.pose, base, weight, reuse=True)
+                            out = combined(self.pose, base, weight, reuse=True, **later)
                             stats = getattr(self, "stats", {})
                             stats["coverage_reused"] = stats.get("coverage_reused", 0) + 1
                         else:
-                            self.coverage_codes, self.coverage_density = combined(self.pose, base, weight)
+                            out = combined(self.pose, base, weight, **later)
+                        if callable(out) and getattr(self, "coverage_codes", None) is None:
+                            self.coverage_codes, self.coverage_density = out()  # nothing shown yet: wait this once
+                        elif callable(out):
+                            self.coverage_pending = out
+                        else:
+                            self.coverage_codes, self.coverage_density = out
                         self.coverage_key = key
                     else:
                         self.coverage_codes = self.gpu.ghost(self.pose, self.gpu_base(), self.preview_weight())
@@ -939,6 +950,16 @@ class Scanner:
             self.view_codes = getattr(self, "coverage_codes", None)
             self.view_density = getattr(self, 'coverage_density', None)
         return merged
+
+    def collect_coverage(self):
+        """The coverage submitted on an earlier frame (feed), now in coverage_codes/coverage_density; False when
+        none was waiting. The GPU has usually finished it during this frame."""
+        pending = getattr(self, "coverage_pending", None)
+        if pending is None:
+            return False
+        self.coverage_pending = None
+        self.coverage_codes, self.coverage_density = pending()
+        return True
 
     def _feed(self, frame, index=None):
         """Process one frame set ({'color', 'depth'}); returns True if it was merged into the cloud."""
@@ -1060,6 +1081,8 @@ class Scanner:
             if self.track_with == "gpu":
                 levels = None  # the GPU matches the frame's own maps (Open3D levels only to re-find)
                 self.gpu_source(frame, xyz, pix, first=self.prev is None)
+                if self.prev is not None and not self.refind_needed and self.orb != "frame":
+                    self.gpu.prefetch(self.pose @ guess)  # gpu_step's ray cast, cast while the markers are found
             else:
                 from . import track
                 levels = track.levels(xyz / 1000)
@@ -1318,6 +1341,9 @@ class Scanner:
         `step`-th pixel, each standing for its step x step block (merge_points)."""
         mxyz, mrgb, mnrm = merge_points(frame, pix, step, self.stride)
         self.merged_data[index] = (mxyz.astype(np.float32), mrgb, mnrm.astype(np.float32))
+        # the cloud takes the points as kept (float32), so remerge (restore, Optimise) rebuilds this cloud exactly:
+        # from the float64 originals a saved scan reopened ~1 um apart, enough to move a point across a boundary
+        mxyz, mnrm = (v.astype(np.float64) for v in self.merged_data[index][::2])
         world = mxyz @ pose[:3, :3].T + pose[:3, 3] * 1000
         world_nrm = mnrm @ pose[:3, :3].T
         with self.cloud_lock:
@@ -1827,6 +1853,7 @@ class Scanner:
         self.room_ref, self.room_t = None, None
         self.lost_run, self.lost_since, self.away_frames = 0, None, 0
         self.gpu_reset_due = self.gpu is not None
+        self.collect_coverage()  # (the last piece's, dropped: its buffer must be free for the next)
         self.coverage_codes, self.coverage_at, self.coverage_density = None, -float("inf"), None
         self.coverage_key = None
         with self.cloud_lock:
@@ -1988,6 +2015,14 @@ class Scanner:
                 frame["depth"] = depth
         return frame["depth"]
 
+    @staticmethod
+    def marker_depth(frame):
+        """The depth markers.locate cuts its patches from: a live frame's still packed depth is decoded patch by
+        patch (depth.PackedWindows, the same values as the full decode) instead of read back whole."""
+        if "depth" not in frame and "depth_raw" in frame:
+            return depth_mod.PackedWindows(frame)
+        return frame["depth"]
+
     def frame_markers(self, frame):
         """Camera-frame centres (mm, (N, 3)) of the markers in a frame; uses frame["markers2d"]
         (pre-detected colour pixels) when given. While none were seen for MARKER_IDLE_FRAMES frames,
@@ -2006,7 +2041,7 @@ class Scanner:
             self.no_markers += 1
             self.stats["markers_located"] = 0
             return np.empty((0, 3))
-        pts = [loc[0] for loc in markers.locate(self.depth_of(frame), found) if loc is not None]
+        pts = [loc[0] for loc in markers.locate(self.marker_depth(frame), found) if loc is not None]
         self.stats["markers_located"] = len(pts)
         self.no_markers = 0 if pts else self.no_markers + 1
         return np.array(pts).reshape(-1, 3)

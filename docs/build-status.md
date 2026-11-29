@@ -34,6 +34,106 @@ Seventy-five web-host/controller checks and the live GPU colour-progression and
 coverage-reference checks passed. These results validate replay publication;
 the updated host still needs a fresh physical trial.
 
+### GPU solve and frame overlap — 30 November 2026
+
+The same take and replay as the 29 November entry below. The GPU solve had been about
+33 ms a frame. Profiling it on the scanner's laptop GPU showed four costs:
+
+- **Ray cast:** 7–9 ms of real GPU time at first, growing to about 13 ms as the
+  volume filled (24k to 75k bricks touched). Rays stepped through empty space one
+  4 mm brick at a time.
+- **ICP passes:** about 0.45 ms of GPU time each, nine a frame. The reduction's
+  shared memory was laid out thread-major, so every write landed in one bank.
+- **Marker depth:** locating markers read the whole 4 MB depth image back from the
+  GPU each frame (about 3 ms).
+- **Coverage:** a whole-view ray cast every 0.25 s, about 30 ms with the CPU waiting
+  throughout.
+
+Changes:
+
+- **Empty-space skipping:** the allocation kernel marks 16 mm cells (4³ bricks)
+  as touched, and the ray cast jumps over untouched cells in one step. On real
+  volumes it gives identical hits, with depth differences under 0.001 mm. The ray
+  cast takes 4–5 ms instead of 7.5–9.5 ms, and the whole-view cast 14–18 ms
+  instead of 32–36 ms.
+- **ICP reduction:** the reduction is now value-major, so writes no longer collide.
+  The summation order is unchanged, so the sums are bit-identical. A kernel now
+  takes about 0.2 ms.
+- **ICP readback:** partial sums are read through one persistent mappable buffer
+  that is copied in the ICP's own submission.
+- **Early ray cast:** the tracking ray cast is submitted right after the frame's
+  maps (`Tracker.prefetch`), so marker location runs on the CPU while the GPU
+  casts. `solve` reuses that cast only when its arguments match and nothing has
+  been fused since.
+- **Marker depth:** markers are located from patches decoded straight out of the
+  packed frame bytes (`depth.PackedWindows`, equal to the full decode).
+- **Coverage:** coverage is collected on the next frame, so that frame's CPU work
+  overlaps the GPU's whole-view cast. The live view is one frame late; the first
+  coverage of a piece is still waited for.
+- **Exact save and restore:** the live cloud is built from the float32 points that
+  are saved, as the merge process's cloud is. A reopened scan now remerges to
+  exactly the same cloud; before, about 330 points moved by about 1 µm and the
+  point count could change by one.
+
+| Replay of the same take | 29 Nov (two runs) | Now (two runs) |
+| --- | --- | --- |
+| Median ms/frame | 66–69 | 48.6–49.9 |
+| Mean ms/frame | 83–85 | 62–64 |
+| p90 ms/frame | 153–160 | 115–124 |
+| p99 ms/frame | 299–352 | 242–257 |
+| Frames over 100 ms | 336–385 | 187–195 |
+| GPU solve, ms/frame | 33 | 20 |
+| Lost frames | 365–371 | 385–391 |
+| Doubled-surface ratio | 0.0212–0.0219 | 0.0178–0.0191 |
+
+Tracked frames early in the take take 24–50 ms. The median frame is now at the
+50 ms end of the target and the mean is not. Frames during a loss still run
+recovery searches of 100–300 ms.
+
+Lost frames read a little higher than before (seven runs of the new code: 359–401).
+These replays run near the take's own frame rate, so the merge process answers
+fewer frames ahead than it did when replays were slower. With merging in-process,
+which removes that timing, a full replay lost 365 frames against the old code's 427
+and doubled less (0.021 against 0.21), one run each. Even in-process, repeat runs of
+the same code diverge after about 200 frames, because a few decisions, such as
+deferring coverage, depend on wall-clock frame time.
+
+The remaining time in a tracked frame is the ray cast (about 5–13 ms, growing with
+the volume), about nine ICP round trips of 0.4–0.7 ms, object isolation (4–5 ms)
+and marker location (about 5 ms). Larger steps through unseen voxels were measured
+and rejected: at two voxels the ray cast was 22% faster but changed 0.4% of hits,
+some by more than 1 mm. Ray casting only near the frame's piece would skip only
+12% of the window.
+
+#### Next steps for live tracking
+
+In order of priority, following the tracking review of 29 November:
+
+1. **Validate live.** Record a fresh physical take of the same kind and compare
+   with the 21:18 take. Report processed-frame gaps from capture timestamps, lost
+   frames and doubling. A replay feeds every frame regardless of speed, so only a
+   live take shows the benefit of shorter frames: less motion between processed
+   frames.
+2. **Keep the background out consistently** (review item 3). The tracking volume,
+   the point cloud and recovery should all leave out the same base and background,
+   decided once per frame. Doubling and lost frames are now the main quality gap,
+   and background leaking into the model is a likely cause of both. Measure with
+   `trackbench` (lost frames, doubled-surface ratio) and an in-process replay.
+3. **Score surface confidence** (review item 4). Give each surface region a score
+   from its observation count, viewing angle and agreement between frames. Show
+   the score in the live coverage view and use it to weight fusion, so weak,
+   single-view or disagreeing surfaces neither pass as finished nor double.
+4. **Cut the remaining frame time.** The mean is about 63 ms against the 50 ms
+   target. Candidates:
+   - Bound recovery searches to a time budget per frame, or move them off the
+     tracking thread.
+   - Keep the ray cast from growing with the volume.
+   - Fewer ICP round trips, for example by solving levels with no markers on the
+     GPU.
+5. **Check registration with a target.** The edge method bounds colour-to-depth
+   error at about 2 px. A printed target would give a sub-pixel figure before
+   marker positions are relied on below 1 mm.
+
 ### Tracking stalls and marker seeding — 29 November 2026
 
 Benchmark: the 1,358-frame automatic-aim take of 29 November 21:18 (dark marked

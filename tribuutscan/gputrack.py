@@ -71,6 +71,7 @@ def grid_points(xyz, cell_mm=KEYFRAME_MM):
 class Tracker:
     """The volume and the per-frame solve. `camera` (calib.Camera) in the recording's depth mode, frames
     of `size` (w, h); the volume is centred on `centre_mm` (world)."""
+    coverage_later = True  # coverage(later=True) works: cloud.Scanner collects it on the next frame
 
     def __init__(self, camera, size, centre_mm, adapter="gpu", far_mm=None):
         from . import fusion, gpu_wgpu
@@ -114,6 +115,18 @@ class Tracker:
         """The full depth of the frame source() unpacked last (read back), or None for any other frame."""
         return self.engine.unpacked() if frame is self.unpacked_frame else None
 
+    def _raycast(self, ref, reuse=False):
+        self.engine.raycast(ref, normal_px=MODEL_NORMAL_PX, rect=self.rect, pixel_step=self.track_step,
+                            sample_grid=self.track_step > 1, reuse=reuse)
+
+    def prefetch(self, init):
+        """Submit the ray cast solve(init) would start with, for this frame's source(), without waiting: the
+        CPU goes on (the frame's markers) while the GPU casts (~5-13 ms), and solve(init) finds it done."""
+        self.ref = gpu.pose_mm(init)
+        t0 = time.perf_counter()
+        self._raycast(self.ref)
+        self.timing["raycast"] += time.perf_counter() - t0
+
     def solve(self, init, prior=None, marker_pairs=None, radius_mm=60.0, centre_mm=(0, 0, 0), base=None,
               marker_sigma_mm=track.MARKER_SIGMA_MM):
         """Refine `init` (camera -> world, metres) against the volume, ray cast from `init`; prior, marker
@@ -123,10 +136,9 @@ class Tracker:
         e = self.engine
         ref = self.ref = gpu.pose_mm(init)
         t0 = time.perf_counter()
-        e.raycast(ref, normal_px=MODEL_NORMAL_PX, rect=self.rect,
-                  pixel_step=self.track_step, sample_grid=self.track_step > 1)
-        e.sync()
-        t1 = time.perf_counter()
+        self._raycast(ref, reuse=True)
+        t1 = time.perf_counter()  # not waited for (a readback costs ~0.5 ms): the first ICP pass waits, so
+        # "raycast" is the submission and "icp" holds the ray cast's GPU time
         self.timing["raycast"] += t1 - t0
         self.frames += 1
         c = np.asarray(centre_mm, float)
@@ -159,18 +171,18 @@ class Tracker:
         self.timing["icp"] += time.perf_counter() - t1
         return t, summary(last, radius_mm)
 
-    def preview(self, base=None, min_weight=4.0, observations=False):
+    def preview(self, base=None, min_weight=4.0, observations=False, later=False):
         """The live view of the frame just solved (gpu_wgpu.Engine.preview: its piece against the model as
         ray cast for it), uint8 at 1/PREVIEW_STEP; `base` as solve's. None before any solve."""
         if self.ref is None:
             return None
         t0 = time.perf_counter()
         plane = (0.0, 0.0, 0.0, 1.0) if base is None else (*base[0], base[1])
-        out = self.engine.preview(self.ref, plane, min_weight, PREVIEW_STEP, observations=observations)
+        out = self.engine.preview(self.ref, plane, min_weight, PREVIEW_STEP, observations=observations, later=later)
         self.timing["preview"] += time.perf_counter() - t0
         return out
 
-    def ghost(self, pose, base=None, min_weight=4.0, observations=False):
+    def ghost(self, pose, base=None, min_weight=4.0, observations=False, later=False):
         """The live view from `pose` (camera -> world, metres): the volume ray cast over the whole view, not only
         the piece's window, with the frame source() was last given in orange where the model has nothing
         (preview's codes). While tracking is lost, from the last good pose: the scan so far where it was."""
@@ -182,21 +194,22 @@ class Tracker:
                             pixel_step=PREVIEW_STEP if not MODEL_NORMAL_PX else 1,
                             base=None if base is None else (*base[0], base[1]))
         self.timing["raycast"] += time.perf_counter() - t0
-        return self.preview(base, min_weight, observations=observations)
+        return self.preview(base, min_weight, observations=observations, later=later)
 
-    def coverage(self, pose, base=None, min_weight=4.0, reuse=False):
+    def coverage(self, pose, base=None, min_weight=4.0, reuse=False, later=False):
         """Native coverage classes and observation strength in one GPU pass/readback. reuse: the pose and the
         volume are those of the last coverage call, so its ray cast (kept apart from tracking's) is read again
-        and only the live frame's piece is new: no whole-view ray cast while tracking is lost."""
+        and only the live frame's piece is new: no whole-view ray cast while tracking is lost. later: submitted
+        only; returns a function that gives the result when it is wanted (gpu_wgpu.Engine.preview)."""
         engine = self.engine
         if reuse and getattr(self, "coverage_kept", False) and hasattr(engine, "keep_coverage"):
             t0 = time.perf_counter()
             self.ref = gpu.pose_mm(pose)
             plane = (0.0, 0.0, 0.0, 1.0) if base is None else (*base[0], base[1])
-            out = engine.preview(self.ref, plane, min_weight, PREVIEW_STEP, observations='both', kept=True)
+            out = engine.preview(self.ref, plane, min_weight, PREVIEW_STEP, observations='both', kept=True, later=later)
             self.timing["preview"] += time.perf_counter() - t0
             return out
-        out = self.ghost(pose, base, min_weight, observations='both')
+        out = self.ghost(pose, base, min_weight, observations='both', later=later)
         if hasattr(engine, "keep_coverage"):
             engine.keep_coverage()
             self.coverage_kept = True

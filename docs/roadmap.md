@@ -8,6 +8,20 @@ The existing path is capture → open → align → clean up → mesh → export
 Keep these tools in the saved workspace, working on the currently opened session,
 with processing on the host so a paired phone can use the same tools.
 
+## Live tracking: next steps
+
+Faster tracking and marker seeding (29–30 November 2026) are implemented; a replay
+of the benchmark take now has a median frame of about 49 ms. In order, next:
+
+1. Validate on a fresh live take.
+2. Keep the background out of tracking, the cloud and recovery consistently.
+3. Score surface confidence in the live view and in fusion.
+4. Cut the remaining frame time (recovery searches, ray cast growth).
+5. Check colour-to-depth registration with a target.
+
+Details, measurements and how to test each step:
+[build status](build-status.md#next-steps-for-live-tracking).
+
 ## Accepted-frame recovery: implemented, awaiting real-scan validation
 
 The [frame editor](frame-editor.md) now supports accepted-frame visibility, range

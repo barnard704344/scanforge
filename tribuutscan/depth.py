@@ -146,6 +146,34 @@ def decode_strided(buf, width, height, bytesperline):
     return (y10_scale(out) if y14 else out), clear
 
 
+class PackedWindows:
+    """A live frame's full depth (decode_depth's values, "cleared" rows 0) to cut 2D windows from, decoding
+    only the rows and packed groups a window needs: markers.locate reads a few small patches, which the
+    whole image's decode (CPU) or read-back (GPU, 4 MB) cost ~3 ms a frame for."""
+
+    def __init__(self, frame):
+        self.shape = tuple(frame["shape"])
+        self.raw, self.bpl, self.cleared = frame["depth_raw"], frame["bytesperline"], frame.get("cleared")
+        self.y14 = self.bpl >= self.shape[1] * 14 // 8
+
+    def __getitem__(self, key):
+        rows, cols = key
+        h, w = self.shape
+        v0, v1, _ = rows.indices(h)
+        u0, u1, _ = cols.indices(w)
+        v1, u1 = max(v1, v0), max(u1, u0)
+        size = 7 if self.y14 else 5
+        g0, g1 = u0 // 4, min((u1 + 3) // 4, w // 4)
+        packed = np.frombuffer(self.raw, np.uint8, count=h * self.bpl).reshape(h, self.bpl)
+        part = np.ascontiguousarray(packed[v0:v1, g0 * size:g1 * size])
+        n = (g1 - g0) * 4
+        raw = unpack_y14(part, n, v1 - v0, part.shape[1]) if self.y14 else decode_y10(part, n, v1 - v0, part.shape[1])
+        if self.cleared is not None:
+            raw[np.asarray(self.cleared)[v0:v1]] = 0
+        out = y10_scale(raw) if self.y14 else raw
+        return out[:, u0 - g0 * 4:u1 - g0 * 4]
+
+
 class LazyFrame(dict):
     """A live frame set whose full "depth" (decode_depth of "depth_raw" with "bytesperline") is decoded
     only when something asks for it; "depth4" (decode_strided), "cleared" (its rows) and "shape" are

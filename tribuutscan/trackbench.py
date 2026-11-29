@@ -49,6 +49,7 @@ def causes():
         (gputrack.Tracker, "solve", "gpu: solve"),
         (gputrack.Tracker, "fuse", "gpu: fuse"),
         (gputrack.Tracker, "coverage", "coverage"),
+        (cl.Scanner, "collect_coverage", "coverage: collect"),
         (cl.Scanner, "orb_guess", "recovery: feature retry"),
         (cl.Scanner, "marker_check", "markers: verify pose"),
         (cl.Scanner, "shape_candidate", "recovery: shape after gap"),

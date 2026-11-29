@@ -82,6 +82,7 @@ def run(jobs, replies, point_mm, stride, clean, spec, mode):
                 calib.use_mode(frame_mode)
             mxyz, mrgb, mnrm = cl.merge_points(frame, pix, step, stride, clean)
             merged[index] = (mxyz.astype(np.float32), mrgb, mnrm.astype(np.float32))
+            mxyz, mnrm = (v.astype(np.float64) for v in merged[index][::2])  # (as kept: a remerge gives this cloud)
             cloud.add(mxyz @ pose[:3, :3].T + pose[:3, 3] * 1000, mrgb, mnrm @ pose[:3, :3].T)
             if not found:
                 found = cl.marker_list(frame)

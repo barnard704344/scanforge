@@ -145,6 +145,12 @@ timing makes repeat runs differ slightly, so compare against repeated baselines.
 A replay feeds every recorded frame however long the previous one took, so it
 cannot show the live benefit of shorter frames (less motion between processed
 frames).
+It also makes the merge process's answers (recovery models) arrive more frames
+late the faster the tracker runs, so a faster build can read slightly worse on lost
+frames. To compare tracking quality alone, replay with merging in-process
+(`trackbench.make_scanner(..., merge_process=False)`). That removes the merge
+timing, but repeat runs still differ because a few decisions, such as deferring
+coverage, depend on wall-clock frame time.
 
 `python -m tribuutscan.registration <take>/<stamp>-rec` estimates colour-to-depth
 registration without a target. It aligns occluding depth edges, projected through

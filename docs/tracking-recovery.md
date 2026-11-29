@@ -48,6 +48,11 @@ the saved model, and smooth/symmetric views can remain ambiguous.
   normal four-per-second rate. While the
   pose and volume are unchanged (lost, nothing fused), coverage reuses its last ray
   cast and redraws only the live frame's piece.
+- On the GPU tracker, coverage is submitted on one frame and collected on the
+  next, so that frame's own CPU work runs while the GPU casts the whole view. The
+  live view is therefore one frame late; the first coverage of a piece is waited
+  for. The tracking ray cast is likewise submitted before the frame's markers are
+  located, and the solve uses it only when nothing has been fused since.
 - Up to 16 confirmed object-feature views are retained in memory. Nearby views
   share a slot; a substantially richer feature set may replace it. Slow motion
   must move beyond an anchor's neighbourhood before creating a new one, so the

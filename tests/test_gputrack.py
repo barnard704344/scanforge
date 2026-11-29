@@ -186,3 +186,63 @@ def test_a_reset_volume_is_empty_and_can_move():
         assert (t.ghost(first, None, 1.0) >= 2).sum() > 1000
     finally:
         t.close()
+
+
+def test_empty_space_skipping_and_early_ray_casts_change_nothing():
+    """The ray cast crosses never-touched 16 mm cells at once (gpu_wgpu SUPER): the same hits as marching
+    every brick (all cells marked occupied); a ray cast submitted early (prefetch) is the one solve uses,
+    and a fusion in between makes solve cast again; a coverage collected later is the coverage."""
+    gputrack = tracker_or_none()
+    if gputrack is None:
+        return
+    from tribuutscan import calib
+    w, h = 320, 200
+    spec = {"size": [w, h], "depth": {"fx": 300.0, "fy": 300.0, "cx": 159.5, "cy": 99.5, "dist": [0, 0, 0, 0, 0]},
+            "law": {"a_mm": 289570.0, "b": 873.4}, "window_mm": [150.0, 330.0],
+            "colour_from_depth": {"ax": 1.0, "bx": 0.0, "ay": 1.0, "by": 0.0}}
+    cam = calib.Camera(spec)
+    K = cam.intrinsic_matrix()
+    pose = np.eye(4)
+    z = scene_depth(gpu.pose_mm(pose), K, (w, h))
+    raw = np.where(z > 0, cam.raw_from_mm(np.maximum(z, 1)), 0).astype(np.float32)
+    t = gputrack.Tracker(cam, (w, h), (0, 0, 260), "gpu")
+    e = t.engine
+    t.fuse({"depth": raw}, None, pose)
+    occupied = np.frombuffer(e.device.queue.read_buffer(e.occupied), np.uint32).copy()
+    assert 0 < occupied.sum() < 0.2 * len(occupied)  # (most of the volume is empty space)
+    side = gpu.pose_mm(np.eye(4))
+    side[:3, 3] = (20.0, -10.0, -15.0)
+    maps = []
+    for marks in (occupied, np.ones_like(occupied)):
+        e.device.queue.write_buffer(e.occupied, 0, marks)
+        e.raycast(side)
+        maps.append(e.model_maps())
+    e.device.queue.write_buffer(e.occupied, 0, occupied)
+    (v1, n1), (v0, n0) = maps
+    assert (v1[..., 3] > 0).sum() > 0.5 * w * h
+    assert np.array_equal(v1[..., 3] > 0, v0[..., 3] > 0)
+    assert np.abs(v1 - v0).max() < 0.01 and np.abs(n1 - n0).max() < 1e-3
+
+    t.source({"depth": raw}, np.argwhere(np.ones((h // 2, w // 2), bool))[:, ::-1] * 2, 2, near_mm=200.0)
+    t.prefetch(pose)
+    calls = []
+    run = e._run
+    e._run = lambda passes, **k: (calls.append(passes[0][0]), run(passes, **k))[1]
+    try:
+        found, _ = t.solve(pose, centre_mm=(0, 0, 255))
+        assert "raycast" not in calls and calls  # the early ray cast was used
+        t.prefetch(pose)
+        t.fuse({"depth": raw}, None, pose)
+        calls.clear()
+        t.solve(pose, centre_mm=(0, 0, 255))
+        assert calls[0] == "raycast"  # the volume changed: cast again
+    finally:
+        e._run = run
+    assert np.linalg.norm(found[:3, 3] - pose[:3, 3]) * 1000 < 0.05
+
+    now = t.coverage(pose, None, 1.0)
+    later = t.coverage(pose, None, 1.0, later=True)
+    assert callable(later)
+    codes, strength = later()
+    assert np.array_equal(codes, now[0]) and np.array_equal(strength, now[1])
+    t.close()
