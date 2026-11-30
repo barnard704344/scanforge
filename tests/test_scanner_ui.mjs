@@ -176,7 +176,7 @@ coverage.listeners.pointermove({pointerId:2,clientX:20,clientY:0});
 assert.equal(vm.runInContext('inspection.zoom',context),2);
 requested.length=0;
 await vm.runInContext('previews()',context);
-assert.ok(!requested.includes('/preview/coverage-view.png'));
+assert.ok(!requested.some(url=>url.startsWith('/preview/coverage-view.png')));
 render('resuming');assert.equal(vm.runInContext('inspection',context),null);
 assert.equal(get('inspection-tools').hidden,true);
 assert.equal(coveragePane.parentElement,get('main-view'));

@@ -1086,9 +1086,9 @@ def test_point_finish_shows_only_captured_surfaces_and_preserves_input():
     done=rgb[:,360:].reshape(-1,3)
     thin_dots=thin[thin[:,0] == thin[:,1]]
     done_dots=done[done[:,0] == done[:,1]]
-    assert len(thin_dots) == np.count_nonzero(codes == 80)
-    assert len(done_dots) == np.count_nonzero(codes == 200)
+    assert len(thin_dots) == 4 * np.count_nonzero(codes == 80)
+    assert len(done_dots) == 4 * np.count_nonzero(codes == 200)
     assert (thin_dots[:,1] == thin_dots[:,2]).all() and (done_dots[:,1] == done_dots[:,2]).all()
     assert done_dots[:,0].min() > thin_dots[:,0].max()
-    assert len(done_dots) < len(done)/2  # leave gaps between points, not a filled surface
+    assert len(done_dots) == len(done)  # nearest sampling: one 2x2 footprint per measured cell
     assert np.array_equal(codes,before)

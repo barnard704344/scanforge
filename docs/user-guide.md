@@ -144,9 +144,18 @@ depth; visibility in Colour alone does not provide a 3D tracking reference.
 | Green points | Captured surface with sufficient observations under the coverage threshold |
 | Empty/background | No captured surface drawn in this view; this does not prove a hole in the whole object |
 
-The live and paused coverage views use a point-style finish from the captured GPU
-volume. Current sensor-only pixels are hidden so they do not look like saved
-geometry. Depth remains the place to see what the sensor currently measures.
+The live and paused coverage views use brighter yellow, blue and green samples
+from the captured GPU volume. Each measured sample fills its own display cell
+using sharp nearest-neighbour scaling; unknown and sensor-only cells stay blank.
+This changes visibility, not observation thresholds or the captured geometry.
+Depth remains the place to see what the sensor currently measures.
+
+The live Colour preview lifts midtones and applies mild saturation and sharpening
+before drawing marker rings and the target outline. This is a display adjustment:
+raw recordings, tracking features and exported texture colours retain the camera
+data. Camera brightness and IR exposure controls still adjust acquisition.
+Preview streams refresh independently and skip unchanged images. Hosts with
+Pillow encode live previews as JPEG; hosts without it use PNG.
 
 Percentages concern classified cells in the visible object, not the whole subject.
 Neither a high percentage nor a high camera FPS proves that a scan is complete.

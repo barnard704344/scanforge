@@ -1138,6 +1138,8 @@ class Scanner:
                             step, info = self.gpu_step(xyz, marker_pts, retry)
                             ok = self.accepted(info, step, xyz)
                             self.feature_starts += 1
+                    if ok and not self.lost_run and self.after_gap(t) and not self.recovery_ok(info, xyz):
+                        ok = False  # a missing interval loses the motion prior even without a failed frame
                     alt = None
                     if ok and self.after_gap(t):  # a second opinion by shape (GAP_S)
                         alt = self.shape_candidate(xyz, marker_pts, t, every_s=0.0)  # (once per gap)
@@ -1958,7 +1960,24 @@ class Scanner:
 
     def accepted(self, info, step, xyz):
         """Is a solve's pose taken: its checks (solve_ok), a believable step, the table as flat as it was."""
-        return self.solve_ok(info, xyz) and plausible_step(step, xyz) and self.floor_agrees(step)
+        fit = (self.recovery_ok(info, xyz) if self.lost_run or self.unconfirmed is not None
+               else self.solve_ok(info, xyz))
+        return fit and plausible_step(step, xyz) and self.floor_agrees(step)
+
+    def recovery_ok(self, info, xyz):
+        """Recovery needs a constrained pose, not just overlap with a smooth surface.
+
+        A mug's wall can fit at a wrong rotation, including on consecutive frames.
+        Require shape to constrain every motion direction or three fitted markers;
+        apply the same rule during confirmation before fusion can resume.
+        """
+        from . import track
+        degeneracy = info.get("degeneracy")
+        shape = degeneracy is not None and np.isfinite(degeneracy) and degeneracy >= track.DEGENERATE
+        marker_error = info.get("marker_rmse_mm")
+        marked = (info.get("markers_used", 0) >= MARKER_CHECK_MIN and marker_error is not None
+                  and np.isfinite(marker_error) and marker_error <= self.marker_accept)
+        return bool((shape or marked) and self.solve_ok(info, xyz) and info["fitness"] >= RELOCK_FITNESS)
 
     def odd_markers(self, info, xyz):
         """Did only a marker or two fail a solve whose shape fit holds and pins the pose (ODD_MARKERS, PINNED)? A
@@ -2364,7 +2383,7 @@ class Scanner:
         if self.gpu is not None:
             step, info = self.gpu_step(xyz, np.empty((0, 3)) if marker_pts is None else marker_pts,
                                        np.linalg.inv(self.pose) @ found)
-            if not self.solve_ok(info, xyz):
+            if not self.recovery_ok(info, xyz):
                 return False
             found = self.pose @ step
         jump = np.linalg.inv(self.pose) @ found  # current camera -> last good camera

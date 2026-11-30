@@ -19,7 +19,7 @@ import numpy as np
 from . import frames as fr
 from . import calib, cloud, gpu, imu, livescan, markers, pointcloud, sysinfo, usbdepth, v4l2, vendor
 from .depth import decode_depth, decode_strided, garbled
-from .image import depth_to_rgb, ppm, yuyv_pixels
+from .image import depth_to_rgb, enhance_colour_preview, ppm, yuyv_pixels
 
 
 class Setting:
@@ -284,6 +284,7 @@ def render_color(cap, buf, width=SIDE_W):
     ys = preview_index(cap.height, round(cap.height * width / cap.width))
     v, u = np.meshgrid(ys, preview_index(cap.width, width), indexing="ij")  # convert only the shown pixels
     rgb = yuyv_pixels(buf, cap.width, u.ravel(), v.ravel()).reshape(v.shape + (3,))
+    rgb = enhance_colour_preview(rgb)
     hits, s = found_markers["list"], width / cap.width
     if hits:
         rgb = markers.draw(rgb, [(x * s, y * s, r * s, c) for x, y, r, c in hits])
@@ -577,25 +578,25 @@ def paint_model(rgb, codes):
 
 
 def paint_scan_points(rgb, codes, density=None):
-    """Draw every captured coverage sample once; never invent sensor-only geometry."""
-    rgb[:] = (7, 14, 23)
+    """Render measured sample footprints sharply; unknown/sensor-only cells stay blank."""
+    native = np.full((*codes.shape, 3), (7, 14, 23), np.uint8)
     y, x = np.nonzero(codes >= 2)
     lab = codes[y, x]
     done = lab >= 128
     facing = np.where(done, (lab.astype(float) - 128) / 127, (lab.astype(float) - 2) / 125)
-    brightness = np.where(done, 190 + 55 * facing, 115 + 55 * facing)
-    rows = np.minimum(((y + .5) * rgb.shape[0] / codes.shape[0]).astype(int), rgb.shape[0] - 1)
-    cols = np.minimum(((x + .5) * rgb.shape[1] / codes.shape[1]).astype(int), rgb.shape[1] - 1)
+    brightness = np.where(done, 210 + 45 * facing, 150 + 50 * facing)
     if density is None:
-        rgb[rows, cols] = np.clip(brightness[:, None], 0, 255).astype(np.uint8)
+        native[y, x] = np.clip(brightness[:, None], 0, 255).astype(np.uint8)
     else:
         strength = np.asarray(density)[y, x].astype(float) / 255.
-        yellow, blue, green = np.array([250., 205., 75.]), np.array([80., 170., 250.]), np.array([85., 225., 150.])
+        yellow, blue, green = np.array([255., 220., 90.]), np.array([105., 195., 255.]), np.array([95., 245., 165.])
         first = np.minimum(strength * 2, 1.)[:, None]
         second = np.maximum(strength * 2 - 1, 0.)[:, None]
         colour = np.where((strength <= .5)[:, None], yellow * (1-first) + blue * first,
                           blue * (1-second) + green * second)
-        rgb[rows, cols] = np.clip(colour * (.75 + .25 * facing[:, None]), 0, 255).astype(np.uint8)
+        native[y, x] = np.clip(colour * (.9 + .1 * facing[:, None]), 0, 255).astype(np.uint8)
+    rgb[:] = native[np.ix_(preview_index(codes.shape[0], rgb.shape[0]),
+                          preview_index(codes.shape[1], rgb.shape[1]))]
 
 
 def scan_points_image(codes, density=None):

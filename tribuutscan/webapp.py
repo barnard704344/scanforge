@@ -122,15 +122,36 @@ def scan_directory(name):
     return scan_library.Library(frames.CAPTURES).directory(name)
 
 
-def png_bytes(ppm):
+def ppm_rgb(ppm):
     header, raw = ppm.split(b'\n', 1)
     magic, width, height, maximum = header.split()
     if magic != b'P6' or maximum != b'255':
         raise ValueError('Invalid preview')
-    rgb = np.frombuffer(raw, np.uint8).reshape(int(height), int(width), 3)
+    return np.frombuffer(raw, np.uint8).reshape(int(height), int(width), 3)
+
+
+def png_bytes(ppm):
     out = io.BytesIO()
-    write_png(out, rgb)
+    write_png(out, ppm_rgb(ppm))
     return out.getvalue()
+
+
+try:
+    from PIL import Image as _Image
+except ImportError:  # (the host runs on the system Python: Pillow is usual there, not required)
+    _Image = None
+PREVIEW_JPEG_QUALITY = 85
+
+
+def preview_bytes(ppm):
+    """(encoded image, content type) of a live preview. JPEG when Pillow is there: ~1 ms and ~20-90 kB
+    a camera-sized frame, against 25-65 ms and 300-750 kB for the pure-Python PNG, which held the
+    host's GIL for 100-200 ms a refresh and made the page jumpy (2026-12-01)."""
+    if _Image is None:
+        return png_bytes(ppm), 'image/png'
+    out = io.BytesIO()
+    _Image.fromarray(ppm_rgb(ppm)).save(out, 'JPEG', quality=PREVIEW_JPEG_QUALITY)
+    return out.getvalue(), 'image/jpeg'
 
 
 class ModelSource:
@@ -234,6 +255,7 @@ class Service:
         self.snapshot = {}
         self.previews = {}
         self.preview_cache = {}
+        self.preview_version = 0
         self.preview_lock = threading.Lock()
         self.revision = 0
         self.last_phase = None
@@ -425,6 +447,8 @@ class Service:
             self.snapshot, self.previews = state, previews
 
     def preview(self, name):
+        """(encoded image, content type, version) of a live preview, or None. The version changes with
+        each new frame, so a page can ask for a preview only when it has changed (`since`)."""
         with self.lock:
             data = self.previews.get(name)
         if data is None:
@@ -433,7 +457,8 @@ class Service:
         with self.preview_lock:
             previous, encoded = self.preview_cache.get(name, (None, None))
             if previous is not data:
-                encoded = png_bytes(data)
+                self.preview_version += 1
+                encoded = (*preview_bytes(data), self.preview_version)
                 self.preview_cache[name] = (data, encoded)
             return encoded
 
@@ -993,8 +1018,14 @@ class Handler(BaseHTTPRequestHandler):
             name = path.removeprefix('/preview/').removesuffix('.png')
             if path != f'/preview/{name}.png' or name not in ('depth', 'colour', 'ir', 'reference', 'coverage-view'):
                 return self.reply(b'', status=404)
-            image = self.service.preview(name)
-            return self.reply(image or b'', 'image/png', status=200 if image else 204)
+            preview = self.service.preview(name)
+            if preview is None:
+                return self.reply(b'', 'image/png', status=204)
+            image, kind, version = preview
+            since = parse_qs(urlsplit(self.path).query).get('since', [None])[0]
+            if since == str(version):  # unchanged since the page's last copy: nothing to send again
+                return self.reply(b'', kind, status=304)
+            return self.reply(image, kind, headers={'X-Preview-Version': str(version)})
         if path.startswith('/model/'):
             return self.proxy_model()
         return self.reply(b'', status=404)

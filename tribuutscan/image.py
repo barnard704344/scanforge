@@ -7,6 +7,18 @@ import numpy as np
 DEPTH_MAX = 900  # raw depth: ~280 at 25 cm, ~860 at 17 cm (estimate); display scale only
 
 
+def enhance_colour_preview(rgb):
+    """Lift preview midtones and lightly sharpen detail without changing captured data."""
+    lut = np.rint(255 * (np.arange(256) / 255.) ** .82).astype(np.uint8)
+    light = lut[rgb].astype(np.float32)
+    grey = light.mean(axis=-1, keepdims=True)
+    light = grey + 1.06 * (light - grey)
+    padded = np.pad(light, ((1, 1), (1, 1), (0, 0)), mode='edge')
+    h, w = rgb.shape[:2]
+    blur = sum(padded[dy:dy+h, dx:dx+w] for dy in range(3) for dx in range(3)) / 9
+    return np.clip(np.rint(light + .35 * (light - blur)), 0, 255).astype(np.uint8)
+
+
 def yuyv_to_rgb(buf, w, h):
     y = np.frombuffer(buf, np.uint8, w * h * 2).reshape(h, w // 2, 4)
     luma = y[..., [0, 2]].reshape(h, w).astype(np.float32)

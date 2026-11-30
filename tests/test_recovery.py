@@ -6,6 +6,92 @@ from tribuutscan import cloud as cl, livescan
 from tribuutscan.recovery import SearchBudget
 
 
+def test_ambiguous_mug_recovery_never_fuses_and_weak_confirmation_rolls_back():
+    from tribuutscan import track
+    with scanner() as s:
+        # A cylinder can have excellent overlap and residual at the wrong yaw.
+        weak = dict(fitness=.95, rmse_mm=.2, markers_used=0,
+                    marker_rmse_mm=None, degeneracy=track.DEGENERATE / 10)
+        strong = dict(weak, degeneracy=track.DEGENERATE * 2)
+        step = np.eye(4); step[0, 3] = .004
+        s.accepted = cl.Scanner.accepted.__get__(s)
+        s.floor_agrees = Mock(return_value=True)
+        s.relock = Mock(return_value=False)
+        s.recovery_search.choose = Mock(return_value=None)
+        original = s.pose.copy()
+        s.gpu_step.return_value = step, weak
+        assert not s.feed({'t': 2.})
+        assert not s.stats['tracking'] and s.unconfirmed is None
+        assert np.array_equal(s.pose, original) and s.gpu_fused == 0
+        assert not s.frame_poses()
+        s.gpu_step.return_value = step, strong
+        assert not s.feed({'t': 2.03})
+        assert s.unconfirmed is not None
+        s.gpu_step.return_value = step, weak
+        assert not s.feed({'t': 2.06})
+        assert s.unconfirmed is None and s.stats['recovery_rejected'] == 1
+        assert np.array_equal(s.pose, original) and not s.frame_poses()
+        assert s.gpu_fused == 0 and s.stats['merged'] == 3
+
+
+def test_recovery_needs_constrained_shape_or_three_fitted_markers():
+    from tribuutscan import track
+    with scanner() as s:
+        xyz = np.array([[0., 0., 250.]])
+        info = dict(fitness=.95, rmse_mm=.2, markers_used=0,
+                    marker_rmse_mm=None, degeneracy=track.DEGENERATE * 2)
+        s.floor_agrees = Mock(return_value=True)
+        step = np.eye(4)
+        accepted = cl.Scanner.accepted.__get__(s)
+        assert accepted(info, step, xyz)
+        for degeneracy in [None, 0., track.DEGENERATE / 2, float('nan')]:
+            weak = dict(info, degeneracy=degeneracy)
+            assert not accepted(weak, step, xyz)
+            assert not accepted(dict(weak, markers_used=2, marker_rmse_mm=.3), step, xyz)
+            assert accepted(dict(weak, markers_used=3, marker_rmse_mm=.3), step, xyz)
+            assert not accepted(dict(weak, markers_used=3, marker_rmse_mm=None), step, xyz)
+        # Preserve continuous tracking through an uninformative view; this guard
+        # governs recovery, not an already established uninterrupted pose chain.
+        s.lost_run = 0
+        assert accepted(dict(info, degeneracy=0.), step, xyz)
+
+
+def test_local_icp_relock_rejects_ambiguous_high_overlap_without_changing_pose():
+    from tribuutscan import track
+    with scanner() as s:
+        xyz = np.array([[0., 0., 250.]])
+        s.background_models = True
+        s.recovery_models = Mock(return_value=(object(), None))
+        s.fuse = Mock()
+        found = np.eye(4); found[0, 3] = .004
+        s.fuse.icp.return_value = Mock(fitness=.95, transformation=found)
+        info = dict(fitness=.95, rmse_mm=.2, markers_used=0,
+                    marker_rmse_mm=None, degeneracy=track.DEGENERATE / 10)
+        s.gpu_step.return_value = found, info
+        s.floor_agrees = Mock(return_value=True)
+        original = s.pose.copy()
+        assert not s.relock(None, xyz)
+        assert np.array_equal(s.pose, original)
+        info['degeneracy'] = track.DEGENERATE * 2
+        assert s.relock(None, xyz)
+        assert np.array_equal(s.pose, found)
+
+
+def test_input_gap_cannot_resume_fusion_from_an_ambiguous_surface_fit():
+    from tribuutscan import track
+    with scanner() as s:
+        s.lost_run = 0
+        s.accepted = cl.Scanner.accepted.__get__(s)
+        s.floor_agrees = Mock(return_value=True)
+        s.relock = Mock(return_value=False)
+        s.recovery_search.choose = Mock(return_value=None)
+        s.gpu_step.return_value = np.eye(4), dict(fitness=.95, rmse_mm=.2,
+            markers_used=0, marker_rmse_mm=None, degeneracy=track.DEGENERATE / 10)
+        assert not s.feed({'t': 2.})  # last_t=1: no failed frame, but the motion prior expired
+        assert not s.stats['tracking'] and s.unconfirmed is None and s.gpu_fused == 0
+        assert not s.frame_poses()
+
+
 def test_search_budget_rotates_available_methods_and_caps_timestamp_and_frame_cadence():
     budget=SearchBudget()
     methods={'object features','scene features','shape'}

@@ -1,7 +1,35 @@
 # Build status
 
-Documentation checkpoint: 29 November 2026. This describes implementation and
+Documentation checkpoint: 1 December 2026. This describes implementation and
 known validation gaps, not a hardware certification or release guarantee.
+
+### Ambiguous mug recovery and capture visibility — 1 December 2026
+
+A live mug take produced a duplicated handle after tracking loss. Local
+relocking and ordinary post-loss tracking previously accepted excellent overlap
+on weakly constrained geometry; two similar follow-up views could confirm the
+wrong alignment. Recovery now requires constrained shape or three fitted markers,
+including confirmation frames and the GPU local ICP fallback. A weak hypothesis
+is rolled back before fusion. Uninterrupted tracking is unchanged.
+
+New regressions first failed on the old code for ambiguous initial recovery,
+weak confirmation and local ICP relocking. The fixed recovery/cloud/live-worker
+checks passed, including 17 recovery regressions with the added input-gap case.
+The viewer, web-host and CLI suites passed another 82 checks; the scanner's
+JavaScript interaction suite passed. Preview changes were visually checked on a
+recorded mug image and synthetic coverage with an explicit missing-data region.
+On the NVIDIA GPU, all 1,002 recorded mug frames were replayed: the earlier replay
+accepted a local relock at frame 749; the guarded replay accepted no recovery
+and preserved the pre-loss model (102 merged frames, 81,900 output points).
+Live replay scheduling differs from the original take, so these figures do not
+certify complete reproduction of its trajectory or dimensional accuracy. A new
+physical scan is still required to validate loss and return with the fix.
+
+Colour previews now lift midtones and lightly sharpen detail. Coverage uses
+brighter classification colours and sharp sample footprints, retaining blank
+unknown/sensor-only cells. Raw colour, depth and exported textures are unchanged.
+Existing preview-delivery improvements are included: independent refreshes,
+unchanged-frame responses and optional JPEG encoding.
 
 ### Small-object acquisition — 24 November 2026
 

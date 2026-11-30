@@ -106,7 +106,7 @@ def test_png_preview_round_trip_and_unavailable_frames():
         request = client(base)
         assert request('/preview/depth.png')[0] == 204
         # Stop the publisher overwriting this synthetic preview while we exercise HTTP encoding.
-        with patch.object(service, 'publish'):
+        with patch.object(service, 'publish'), patch.object(webapp, '_Image', None):
             with service.lock:
                 service.previews = {'depth':controller.ppm(rgb)}
             status, data, headers = request('/preview/depth.png')
@@ -114,7 +114,30 @@ def test_png_preview_round_trip_and_unavailable_frames():
             assert data.startswith(b'\x89PNG\r\n\x1a\n')
             assert struct.unpack('>II', data[16:24]) == (2,2)
             assert request('/preview/depth.png')[1] == data  # cached frame, no repeated encoding
+            version = headers['X-Preview-Version']
+            assert request(f'/preview/depth.png?since={version}')[0] == 304  # unchanged: nothing resent
+            with service.lock:
+                service.previews = {'depth':controller.ppm(rgb[::-1].copy())}
+            status, data, headers = request(f'/preview/depth.png?since={version}')
+            assert status == 200 and headers['X-Preview-Version'] != version
         assert request('/preview/unknown.png')[0] == 404
+
+
+def test_previews_are_jpeg_when_pillow_is_there():
+    class FakeImage:  # (the scan environment has no Pillow; the host's system Python usually does)
+        @staticmethod
+        def fromarray(rgb):
+            class Saved:
+                def save(self, out, kind, quality):
+                    assert kind == 'JPEG' and rgb.shape == (2, 2, 3)
+                    out.write(b'\xff\xd8jpeg')
+            return Saved()
+    rgb = np.zeros((2, 2, 3), np.uint8)
+    with patch.object(webapp, '_Image', FakeImage):
+        assert webapp.preview_bytes(controller.ppm(rgb)) == (b'\xff\xd8jpeg', 'image/jpeg')
+    with patch.object(webapp, '_Image', None):
+        data, kind = webapp.preview_bytes(controller.ppm(rgb))
+        assert kind == 'image/png' and data.startswith(b'\x89PNG')
 
 
 def test_only_saved_scans_inside_capture_root_can_be_opened():
@@ -505,7 +528,7 @@ def test_coverage_preview_uses_the_paired_preview_route():
         request=client(base)
         assert json.loads(request('/api/state')[1])['coverage_preview'] is True
         assert request('/preview/coverage-view.png')[0] == 204
-        with patch.object(service,'publish'):
+        with patch.object(service,'publish'), patch.object(webapp, '_Image', None):
             with service.lock:
                 service.previews={'coverage-view':controller.ppm(np.full((18,32,3),128,np.uint8))}
             status,body,headers=request('/preview/coverage-view.png')

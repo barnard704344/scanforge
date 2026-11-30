@@ -314,7 +314,7 @@ for(const kind of ['depth','colour']) $(kind).addEventListener('click',event=>{
 (async()=>{
   const token=new URLSearchParams(location.hash.slice(1)).get('token');
   if(token)await pair(token);else await poll();
-  heartbeat();previews();
+  heartbeat();previewLoop();
 })();
 
 function updateDisabled() {
@@ -369,26 +369,42 @@ function clearCanvas(kind) {
     :'Waiting for scanner';
   context.fillText(message,canvas.width/2,canvas.height/2);
 }
-async function previews() {
-  await Promise.all(['depth','colour','ir','coverage-view','reference'].map(async kind=>{
+// Each preview refreshes on its own (one waiting on the slowest made them all jumpy) and asks only for
+// a frame newer than the one it shows (`since`; 304 = unchanged).
+const previewShown={}, previewBusy={};
+const PREVIEW_TICK_MS=60;
+function previews() {
+  return Promise.all(['depth','colour','ir','coverage-view','reference'].map(kind=>{
+    if(previewBusy[kind])return;
+    previewBusy[kind]=true;
+    return previewOne(kind).finally(()=>{previewBusy[kind]=false;});
+  }));
+}
+function previewLoop() {
+  previews();
+  setTimeout(previewLoop,PREVIEW_TICK_MS);
+}
+async function previewOne(kind) {
     if(kind==='coverage-view'&&state?.phase==='paused'&&inspection?.ready)return;
     if(!paired||document.hidden||!state?.connected||Date.now()-lastReceived>5000) {
-      clearCanvas(kind);return;
+      clearCanvas(kind);delete previewShown[kind];return;
     }
     if(kind==='reference'&&!state.reference)return;
-    if(kind==='coverage-view'&&state.coverage_preview!==true){clearCanvas(kind);return;}
+    if(kind==='coverage-view'&&state.coverage_preview!==true){clearCanvas(kind);delete previewShown[kind];return;}
     try {
-      const response=await fetch(`/preview/${kind}.png`,{signal:AbortSignal.timeout(5000)});
-      if(!response.ok||response.status===204){clearCanvas(kind);return;}
+      const since=previewShown[kind]?`?since=${previewShown[kind]}`:'';
+      const response=await fetch(`/preview/${kind}.png${since}`,{signal:AbortSignal.timeout(5000)});
+      if(response.status===304)return;
+      if(!response.ok||response.status===204){clearCanvas(kind);delete previewShown[kind];return;}
+      const version=response.headers.get('X-Preview-Version');
       const blob=await response.blob();
       const bitmap=await createImageBitmap(blob);
       if(kind==='coverage-view'&&state?.phase==='paused'&&inspection?.ready){bitmap.close();return;}
       const canvas=$(kind);
       if(canvas.width!==bitmap.width||canvas.height!==bitmap.height){canvas.width=bitmap.width;canvas.height=bitmap.height;}
       canvas.getContext('2d').drawImage(bitmap,0,0);bitmap.close();
-    }catch(e){clearCanvas(kind);}
-  }));
-  setTimeout(previews,150);
+      previewShown[kind]=version;
+    }catch(e){clearCanvas(kind);delete previewShown[kind];}
 }
 
 document.addEventListener('keydown',event=>{

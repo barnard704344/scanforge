@@ -15,6 +15,14 @@ the saved model, and smooth/symmetric views can remain ambiguous.
 - Local tracking and relocking try to recover near the last trusted view. Brief
   failures retain an immediate local retry; sustained GPU tracking loss shares
   its CPU relock work with the wider recovery budget.
+- Recovery from a loss or input gap needs shape that constrains all motion
+  directions, or at least three fitted marker correspondences. High overlap and
+  a low fitting error alone are insufficient on a smooth or symmetric subject:
+  a mug can fit at the wrong rotation and acquire a second handle. GPU local
+  relocking uses this check too. Each confirmation solve must retain that support;
+  weak confirmation rolls the candidate back before any new geometry is fused.
+  Return to a scanned edge, handle, or marker pattern when a smooth wall remains
+  ambiguous. Uninterrupted tracking retains its existing acceptance rules.
 - On the GPU path, recovery rotates between available marker-pattern, local, object-feature,
   scene-feature and shape searches. At most one wide method is selected every
   0.2 seconds of acquisition time, rather than stacking all methods on each lost
