@@ -186,8 +186,11 @@ tracking pose. Keep overlap with the last tracked view when resuming.
 
 - **Stop & Save** saves the take, then optimises it. If **Mesh after Stop** is enabled,
   it also fuses and meshes the saved frames. Wait for completion before restarting.
-- **Cancel take** confirms before discarding a finished-take result. Raw/recovery
-  files may remain under `captures/.cancelled/`; earlier saved scans remain.
+- **Cancel take** asks you to confirm permanent deletion of the current take and
+  its raw recordings. This cannot be undone. Earlier saved scans remain,
+  including the source of a continued scan. Cancellation waits for recording and
+  scan resources to close before deleting files. If cleanup fails, Messages
+  identifies the error and the location of any remaining take files.
 - **Continue latest saved scan** needs the take's supporting session/recording data,
   compatible calibration and the original range. It must locate itself again.
 - **Start separate piece** is for deliberately disconnected areas that cannot

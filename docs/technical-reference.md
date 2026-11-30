@@ -104,7 +104,7 @@ All captures and local state live beneath the checkout's ignored `captures/`.
 | `mesh.stl` | STL export in millimetres; may be an open surface if solid closure fails |
 | `solid.ply` | Coloured closed-solid export, in metres, when successful |
 | `mesh.json` | Mesh-generation report, including closure outcome when produced |
-| `.cancelled/` | Recovery data from cancelled takes |
+| `.cancelled/` | Legacy recovery data from older versions; new cancellations delete the current take and its raw recordings |
 | `factory.json`, `calibration.json`, `calib/` | Local calibration data |
 | `.webapp.json` | Private launcher/pairing session information |
 | `.webapp-settings.json` | Persisted subject choice |

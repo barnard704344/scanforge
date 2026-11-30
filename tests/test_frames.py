@@ -182,7 +182,7 @@ def test_a_scan_recording_keeps_its_clicks_for_replays():
         assert len(list(fr.read_recording(copy.recorder.dir))) == 3
 
 
-def test_cancelled_takes_do_not_replace_each_other_or_appear_in_normal_listing():
+def test_cancel_deletes_only_the_current_take_and_its_raw_recordings():
     import tempfile
     from pathlib import Path
 
@@ -191,12 +191,46 @@ def test_cancelled_takes_do_not_replace_each_other_or_appear_in_normal_listing()
         current = root / "same-live-scan"
         previous = root / "previous-scan"
         previous.mkdir()
+        (previous / "cloud.ply").write_bytes(b"saved scan")
         for contents in (b"first", b"second"):
             current.mkdir()
-            (current / "raw").write_bytes(contents)
-            moved = fr.stash_cancelled(current)
-            assert moved.parent.parent == root / ".cancelled"
-            assert (moved / "raw").read_bytes() == contents
+            raw = current / "frames-rec"
+            raw.mkdir()
+            (raw / "color.raw").write_bytes(contents)
+            (current / "source").symlink_to(previous, target_is_directory=True)
+            fr.discard_cancelled(current)
             assert not current.exists()
         assert list(root.glob("*-scan")) == [previous]
-        assert sorted(p.read_bytes() for p in (root / ".cancelled").glob("*/*/raw")) == [b"first", b"second"]
+        assert (previous / "cloud.ply").read_bytes() == b"saved scan"
+        assert not (root / ".cancelled").exists()
+        fr.discard_cancelled(current)  # missing take, including when raw recording was off
+
+
+def test_cancel_refuses_saved_scans_and_symlinks_and_reports_deletion_failure():
+    from unittest.mock import patch
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        saved = root / "saved-scan"
+        saved.mkdir()
+        (saved / "session.json").write_text('{}')
+        link = root / "take-link"
+        link.symlink_to(saved, target_is_directory=True)
+        dangling = root / "dangling"
+        dangling.symlink_to(root / "missing", target_is_directory=True)
+        for path in (saved, link, dangling):
+            try:
+                fr.discard_cancelled(path)
+            except OSError:
+                pass
+            else:
+                raise AssertionError(f"unsafe cancellation of {path}")
+        current = root / "current-live-scan"
+        current.mkdir()
+        with patch.object(fr.shutil, 'rmtree', side_effect=PermissionError('test denial')):
+            try:
+                fr.discard_cancelled(current)
+            except PermissionError:
+                pass
+            else:
+                raise AssertionError('deletion error must reach the worker')
+        assert current.is_dir() and (saved / "session.json").is_file()

@@ -46,16 +46,22 @@ def capture_dir(root=CAPTURES, suffix="", *, live=False):
         return out
 
 
-def stash_cancelled(path):
-    """Move an abandoned take out of normal listings without deleting its raw data."""
+def discard_cancelled(path):
+    """Delete the worker's abandoned take after its writers and scanner have closed.
+
+    The worker owns this newly reserved output directory, including any raw copy.
+    Never follow a replacement symlink or remove a completed saved scan.
+    """
     path = Path(path)
-    if not path.exists():
-        return None
-    if not path.is_dir() or path.is_symlink():
+    if path.is_symlink():
         raise OSError("cancelled take is not a regular directory")
-    # A reserved destination container lets rename be atomic without replacing any previous take.
-    bucket = capture_dir(path.parent / ".cancelled", "-cancelled")
-    return path.rename(bucket / path.name)
+    if not path.exists():
+        return
+    if not path.is_dir():
+        raise OSError("cancelled take is not a regular directory")
+    if (path / "session.json").exists() or (path / "cloud.ply").exists():
+        raise OSError("refusing to delete a saved scan as a cancelled take")
+    shutil.rmtree(path)
 
 
 def decode(color_buf, ir_buf, depth_buf, depth_bytesperline, yuyv=False):

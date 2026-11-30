@@ -710,11 +710,11 @@ def test_cancel_stops_new_scan_frames_and_acknowledgement_reenables_start():
     viewer.App.toggle_scan(app)
     viewer.App.cancel_scan(app)
     assert commands.empty() and app.scan_state == "cancelling"
-    feeder.out.put(("cancelled", ["/captures/.cancelled/first/a-live-scan", ""], None))
+    feeder.out.put(("cancelled", ["", ""], None))
     with patch.dict(viewer.scan_view):
         viewer.App.check_scan(app)
     assert app.scan_state == "idle" and app.live["proc"] is proc
-    assert "recovery files" in app.log.call_args.args[0]
+    assert "current take and raw recordings deleted" in app.log.call_args.args[0]
     viewer.App.toggle_scan(app)
     assert app.scan_state == "counting"
     app.start_worker.assert_not_called()

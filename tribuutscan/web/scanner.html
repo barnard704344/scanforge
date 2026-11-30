@@ -92,5 +92,5 @@
   </div>
 </main>
 <dialog id="access-dialog"><h2>Connect another device</h2><p>Scan a QR code with your phone camera, then open the link to pair automatically. Use the same trusted network as the host computer, which must stay running.</p><div id="access-links"></div><p class="helper">Each code uses the address shown beneath it. Keep these codes and links private: they grant access to this scanner host.</p><p>Access code: <code id="access-code"></code></p><button id="close-access">Done</button></dialog>
-<dialog id="cancel-dialog"><h2>Cancel this take?</h2><p>This stops the current take without saving a finished scan. Earlier saved scans are kept. Any raw recovery files remain on the host.</p><div class="two-buttons"><button id="keep-scanning">Keep scanning</button><button id="confirm-cancel" class="danger">Cancel take</button></div></dialog>
+<dialog id="cancel-dialog"><h2>Cancel and delete this take?</h2><p>This permanently deletes the current take and its raw recordings. It cannot be undone. Earlier saved scans are kept, including the source of a continued scan.</p><div class="two-buttons"><button id="keep-scanning">Keep scanning</button><button id="confirm-cancel" class="danger">Delete this take</button></div></dialog>
 </body></html>

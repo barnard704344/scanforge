@@ -208,14 +208,15 @@ def test_stop_makes_the_mesh_after_optimise():
             commands.put(frame)
             cue = reply("frame_done")[4]
             assert cue["piece"] == 2 and not cue["can_start_separate_piece"]
+            commands.put(("pause",))
+            reply("paused")
+            assert livescan.cl.recording_piece_starts(next(cancelled.glob("*-rec"))) == {3}
             commands.put(("cancel", cancelled.name))
             recovery, warning = reply("cancelled")
-            assert not warning and not cancelled.exists()
+            assert recovery == "" and not warning and not cancelled.exists()
             commands.put(("coverage_preview", 1, version))
             piece, cleared, xyz, seen = reply("coverage_frame")
             assert piece == 1 and cleared != version and len(xyz) == len(seen) == 0
-            assert Path(recovery).is_dir() and not (Path(recovery) / "cloud.ply").exists()
-            assert livescan.cl.recording_piece_starts(next(Path(recovery).glob("*-rec"))) == {3}
             assert (original / "mesh.stl").exists()
             commands.put(("quit",))
             proc.join(30)
@@ -433,8 +434,7 @@ def test_browser_telemetry_changes_without_rebuilding_stalled_geometry():
     assert "Piece 2" in info2["progress"]["unjoined"]
 
 
-def test_cancel_active_and_paused_takes_preserves_raw_and_allows_restart():
-    import csv
+def test_cancel_active_and_paused_takes_deletes_raw_preserves_source_and_allows_restart():
     import queue
     import tempfile
     import threading
@@ -498,15 +498,14 @@ def test_cancel_active_and_paused_takes_preserves_raw_and_allows_restart():
                 assert wait_for("frame_done")[1] == 1
                 commands.put(("pause",))
                 wait_for("paused")
+                commands.put(("cancel", "another-take"))
+                assert wait_for("cancelled") == ("", "No active matching take to cancel.")
+                assert current.is_dir() and source.scanner is paused_scan
                 commands.put(("cancel", current.name))
                 recovery, warning = wait_for("cancelled")
-                recovered = Path(recovery)
-                assert not warning and recovered.parent.parent == root / ".cancelled"
-                assert recovered.name == current.name and not current.exists()
+                assert recovery == "" and not warning and not current.exists()
                 assert old_file.read_bytes() == b"earlier"
-                raw = next(recovered.glob("*-rec"))
-                assert len(list(csv.DictReader((raw / "stamps.csv").open()))) == 1
-                assert not (recovered / "cloud.ply").exists()
+                assert not (root / ".cancelled").exists()
                 assert source.current()[0] == "empty" and source.scanner is None
                 paused_scan.discard.assert_called_once()
                 paused_scan.save.assert_not_called()
@@ -521,6 +520,30 @@ def test_cancel_active_and_paused_takes_preserves_raw_and_allows_restart():
                 next_scan.discard.assert_called_once()
                 next_scan.save.assert_not_called()
                 assert not any(k in seen for k in ("saved", "optimised", "meshed"))
+                failed = root / "cleanup-failure-live-scan"
+                failed.mkdir()
+                commands.put(("start", "small", failed, False, None, livescan.calib.CLOSE, True))
+                commands.put(frame)
+                wait_for("frame_done")
+                (failed / "raw").write_bytes(b"remaining")
+                with patch.object(fr, 'discard_cancelled', side_effect=PermissionError('test denial')):
+                    commands.put(("cancel", failed.name))
+                    remaining, warning = wait_for("cancelled")
+                assert remaining == str(failed) and 'could not remove cancelled take data' in warning
+                assert (failed / "raw").read_bytes() == b"remaining"
+                assert source.scanner is None and old_file.read_bytes() == b"earlier"
+                busy = root / "close-failure-live-scan"
+                busy.mkdir()
+                commands.put(("start", "small", busy, False, None, livescan.calib.CLOSE, True))
+                commands.put(frame)
+                wait_for("frame_done")
+                next_scan.discard.side_effect = RuntimeError('resources still open')
+                with patch.object(fr, 'discard_cancelled') as delete:
+                    commands.put(("cancel", busy.name))
+                    remaining, warning = wait_for("cancelled")
+                delete.assert_not_called()
+                assert remaining == str(busy) and 'resources still open' in warning
+                assert busy.is_dir() and old_file.read_bytes() == b"earlier"
             finally:
                 commands.put(("quit",))
                 worker.join(timeout=5)

@@ -1436,7 +1436,7 @@ class Controller:
             self.cancel_countdown()
         elif self.scan_state in ACTIVE_SCAN_STATES:
             self.live["feeder"].transition("cancelling", ("cancel", self.live["name"]))
-            self.log("cancelling this take without saving ...")
+            self.log("cancelling this take and deleting its raw recordings ...")
 
     def toggle_pause_scan(self):
         """Pause and inspect the current model without ending the scan, or resume the same scan."""
@@ -1657,12 +1657,12 @@ class Controller:
                         short_path = Path("captures") / path.relative_to(fr.CAPTURES)
                     except ValueError:
                         short_path = path
-                    self.log(f"scan cancelled without saving; recovery files are in {short_path}"
-                             + (" (see Messages for a warning)" if warning else ""))
+                    self.log(f"scan cancelled; some take files could not be deleted from {short_path}"
+                             + (" (see Messages for the error)" if warning else ""))
                 elif warning:
                     self.log(f"scan cancellation: {warning}")
                 else:
-                    self.log("scan cancelled without saving")
+                    self.log("scan cancelled; current take and raw recordings deleted")
             elif kind == "paused" and self.scan_state == "pausing":
                 self.scan_state = "paused"
                 self.lighter(False)

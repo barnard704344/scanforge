@@ -3,6 +3,27 @@
 Documentation checkpoint: 1 December 2026. This describes implementation and
 known validation gaps, not a hardware certification or release guarantee.
 
+### Cancelled-take storage — 1 December 2026
+
+Confirmed cancellation now permanently deletes the worker-owned current take,
+including its raw recordings, after closing the writer and releasing scan
+resources. It no longer moves discarded recordings into `.cancelled/`. The web
+confirmation explicitly describes deletion and its lack of Undo. Earlier saved
+scans and a continued scan's source remain intact; Stop & Save is unchanged.
+
+Deletion refuses a replacement symlink or completed saved scan. Shutdown or
+filesystem errors report the remaining location rather than claiming deletion
+succeeded. Existing `.cancelled/` folders from older versions are not silently
+purged by this change.
+
+Regression coverage includes active and paused cancellation, deleting nested raw
+recordings, preserving the continued source, ignoring stale take names, starting
+the next scan, refusing symlinks/saved scans, and reporting filesystem or resource
+shutdown failures without saving or meshing the cancelled take.
+The frames, live-worker, viewer and web-host suites passed 110 checks, along with
+the scanner JavaScript suite. The resource-shutdown failure case also passed a
+focused worker lifecycle run.
+
 ### Ambiguous mug recovery and capture visibility — 1 December 2026
 
 A live mug take produced a duplicated handle after tracking loss. Local

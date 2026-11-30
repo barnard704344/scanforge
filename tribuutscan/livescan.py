@@ -27,6 +27,8 @@ With keep_raw, the frames the worker processed are also written to out_dir/<stam
 viewer's recording format, without IR), so a scan can be replayed offline with cloud.py for
 debugging. The copy stops (the scan goes on) when the disk is nearly full (frames.Recorder). It is
 written beside tracking (RawCopy): in the first live GPU scan it took 34 ms of every frame.
+Cancelling closes the writer and scanner, then permanently deletes only the current
+take and its raw copy. A failed cleanup reports the remaining path to the controller.
 """
 import io
 from collections import deque
@@ -758,25 +760,28 @@ def run(commands, replies, port=view3d.PORT, auth_token=None):
                 source.reset()
                 out_dir, keep_raw = None, False
             errors = []
+            cleanup_ready = True
             if recorder is not None:
                 try:
                     recorder.close()
-                    if recorder.error is not None:
-                        errors.append(f"raw data incomplete: {recorder.error}")
                 except Exception as e:
                     errors.append(f"could not close raw recording: {e}")
+                    cleanup_ready = False
                 recorder = None
             try:
                 scanner.on_piece_finished = None
                 scanner.discard()
             except Exception as e:
                 errors.append(f"could not release scan resources cleanly: {e}")
-            try:
-                moved = fr.stash_cancelled(cancelled_dir)
-            except OSError as e:
-                moved = cancelled_dir  # never delete; identify where recovery data stayed
-                errors.append(f"could not move recovery data: {e}")
-            replies.put(("cancelled", str(moved) if moved is not None else "", "; ".join(errors)))
+                cleanup_ready = False
+            remaining = cancelled_dir
+            if cleanup_ready:
+                try:
+                    fr.discard_cancelled(cancelled_dir)
+                    remaining = None
+                except OSError as e:
+                    errors.append(f"could not remove cancelled take data: {e}")
+            replies.put(("cancelled", str(remaining) if remaining is not None else "", "; ".join(errors)))
         elif kind == "stop" and source.phase in ("scanning", "paused") and source.scanner is not None:
             if recorder is not None:
                 recorder.close()
