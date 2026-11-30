@@ -570,6 +570,8 @@ class Service:
             app.cancel_countdown()
             return
         if action in ('stop', 'cancel') and phase in core.ACTIVE_SCAN_STATES:
+            if action == 'cancel' and data.get('delete_take') is not True:
+                raise Conflict('Reload the page and confirm permanent deletion of this take and its raw recordings')
             (app.toggle_scan if action == 'stop' else app.cancel_scan)()
             return
         if not available:

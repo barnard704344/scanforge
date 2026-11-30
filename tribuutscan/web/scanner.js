@@ -205,7 +205,7 @@ document.querySelectorAll('[data-action]').forEach(button=>button.addEventListen
   await command(action);
 }));
 $('keep-scanning').onclick=()=>$('cancel-dialog').close();
-$('confirm-cancel').onclick=()=>{$('cancel-dialog').close();command('cancel');};
+$('confirm-cancel').onclick=()=>{$('cancel-dialog').close();command('cancel',{delete_take:true});};
 document.querySelectorAll('[data-setting]').forEach(el=>el.addEventListener('change',()=>command('settings',{settings:{[el.dataset.setting]:el.type==='checkbox'?el.checked:el.value}})));
 $('range').addEventListener('change',()=>command('range',{value:$('range').value}));
 $('auto-ir').addEventListener('change',()=>command('auto-ir',{value:$('auto-ir').checked}));

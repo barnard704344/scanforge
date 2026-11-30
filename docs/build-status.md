@@ -10,6 +10,8 @@ including its raw recordings, after closing the writer and releasing scan
 resources. It no longer moves discarded recordings into `.cancelled/`. The web
 confirmation explicitly describes deletion and its lack of Undo. Earlier saved
 scans and a continued scan's source remain intact; Stop & Save is unchanged.
+An explicit deletion acknowledgement is required by the host, so a browser still
+showing the older recovery-file warning must refresh before it can cancel a take.
 
 Deletion refuses a replacement symlink or completed saved scan. Shutdown or
 filesystem errors report the remaining location rather than claiming deletion
@@ -20,9 +22,10 @@ Regression coverage includes active and paused cancellation, deleting nested raw
 recordings, preserving the continued source, ignoring stale take names, starting
 the next scan, refusing symlinks/saved scans, and reporting filesystem or resource
 shutdown failures without saving or meshing the cancelled take.
-The frames, live-worker, viewer and web-host suites passed 110 checks, along with
+The frames, live-worker, viewer and web-host suites passed 111 checks, along with
 the scanner JavaScript suite. The resource-shutdown failure case also passed a
-focused worker lifecycle run.
+focused worker lifecycle run. The final web-host suite passed 35 checks including
+the deletion-acknowledgement check for older clients.
 
 ### Ambiguous mug recovery and capture visibility — 1 December 2026
 

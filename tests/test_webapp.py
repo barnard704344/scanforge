@@ -245,6 +245,25 @@ def test_demo_cannot_capture_or_modify_saved_scans():
             assert request('/api/command',dict(action=action,revision=revision,instance=service.instance,operation='mesh'))[0] == 409
 
 
+def test_cancel_requires_the_new_deletion_confirmation_but_countdown_does_not():
+    with idle_dispatcher() as (service, app):
+        app.scan_state = 'paused'
+        for value in (None, False, 1, 'true'):
+            try:
+                dispatch(service, 'cancel', delete_take=value)
+            except webapp.Conflict as error:
+                assert 'confirm permanent deletion' in str(error)
+            else:
+                raise AssertionError('old or unconfirmed client must not delete a take')
+        app.cancel_scan.assert_not_called()
+        dispatch(service, 'cancel', delete_take=True)
+        app.cancel_scan.assert_called_once()
+        app.scan_state = 'counting'
+        app.cancel_countdown = Mock()
+        dispatch(service, 'cancel')
+        app.cancel_countdown.assert_called_once()
+
+
 def test_cancelled_queued_request_does_not_execute_later():
     with running_service() as (service,base):
         from concurrent.futures import Future

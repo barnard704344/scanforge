@@ -191,6 +191,8 @@ tracking pose. Keep overlap with the last tracked view when resuming.
   including the source of a continued scan. Cancellation waits for recording and
   scan resources to close before deleting files. If cleanup fails, Messages
   identifies the error and the location of any remaining take files.
+  Refresh an older open browser page to load the deletion confirmation; the host
+  refuses cancellation requests from clients that have not acknowledged it.
 - **Continue latest saved scan** needs the take's supporting session/recording data,
   compatible calibration and the original range. It must locate itself again.
 - **Start separate piece** is for deliberately disconnected areas that cannot
