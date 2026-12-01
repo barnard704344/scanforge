@@ -823,6 +823,10 @@ class Scanner:
         on_gpu = track_with == "gpu"
         self.seg_stride = max(4, 2 * self.stride) if on_gpu else self.stride  # tracking independent of output spacing
         self.orb = "demand" if on_gpu and mode != 'still' else "frame"  # still scenes need motion cues before loss
+        self.rgbd_motion, self.rgbd_ref, self.rgbd_current = None, None, None
+        if on_gpu and mode == 'still':
+            from .rgbdmotion import HybridMotion
+            self.rgbd_motion = HybridMotion()
         self.feat_pose = None  # pose of the frame prev_feat belongs to (with orb="demand": the last keyframe)
         self.orb_job = None  # orb="demand": the last keyframe's ORB, extracted beside tracking (merge thread)
         # The joint solve runs against the model (the cloud so far) once there is one, else the previous
@@ -925,7 +929,21 @@ class Scanner:
         collected on the next frame, so that frame's own CPU work runs while the GPU casts the whole view (the
         view is a frame late; while none has been shown yet, the first is waited for)."""
         started = time.perf_counter()
+        forward = True
+        if self.rgbd_motion is not None:
+            stamp = frame.get('t')
+            forward = (stamp is None or self.last_t is None
+                       or (np.isfinite(stamp) and np.isfinite(self.last_t) and stamp > self.last_t))
+            if not forward:
+                self.rgbd_ref = None
+        if self.rgbd_motion is not None and self.scene.mode == 'still' and not self.object_turns:
+            from .rgbdmotion import prepare
+            self.rgbd_current = frame.get('tracking_rgbd') if 'tracking_rgbd' in frame else prepare(frame)
+        else:
+            self.rgbd_current = None
         merged = self._feed(frame, index)
+        if forward and self.stats.get('tracking') and self.unconfirmed is None:
+            self.rgbd_ref = ((self.rgbd_current, self.pose.copy()) if self.rgbd_current is not None else None)
         if self.live_view and self.gpu is not None and self.gpu_fused:
             Scanner.collect_coverage(self)
             stamp = frame.get("t")
@@ -1023,6 +1041,18 @@ class Scanner:
         guess = self.motion
         if t is not None and self.last_t is not None and self.motion_s:  # the guess follows the real time
             guess = scale_motion(self.motion, min(t - self.last_t, GUESS_MAX_S) / self.motion_s)
+        if (len(all_xyz) and self.rgbd_motion is not None and self.rgbd_ref is not None and self.rgbd_current is not None
+                and not split and not self.object_turns and self.prev is not None
+                and not self.lost_run and self.unconfirmed is None and not self.after_gap(t)):
+            reference, ref_pose = self.rgbd_ref
+            init = np.linalg.inv(ref_pose) @ self.pose @ guess
+            stats['rgbd_attempts'] = stats.get('rgbd_attempts', 0) + 1
+            found = self.rgbd_motion.solve(self.rgbd_current, reference, init)
+            if found is not None:
+                proposal = np.linalg.inv(self.pose) @ ref_pose @ found
+                if plausible_step(proposal, all_xyz):
+                    guess = proposal
+                    stats['rgbd_seeds'] = stats.get('rgbd_seeds', 0) + 1
         self.frame_table, table_plane = None, None  # the frame's table (camera): for floor_agrees / the masks
         if scene.mode == "turntable":
             scene.observe(all_xyz, all_pix, shape, np.eye(4))
@@ -1343,7 +1373,7 @@ class Scanner:
         job = (frame, index, self.pose.copy(), pix, seg)
         if self.merge_proc is not None:
             if "depth_raw" in frame:  # the scanner's bytes travel, not 4 MB of floats: the merge process decodes them
-                job = (type(frame)({k: v for k, v in frame.items() if k not in ("depth", "depth4")}),) + job[1:]
+                job = (type(frame)({k: v for k, v in frame.items() if k not in ("depth", "depth4", "tracking_rgbd")}),) + job[1:]
             self.merge_proc.submit(*job, orb_job)
         else:  # merging runs beside tracking the next frame (numpy and Open3D release the GIL)
             self.pending.append(self.merger.submit(self.merge, *job))
@@ -1870,6 +1900,7 @@ class Scanner:
         self.marker_map = MarkerMap(add_mm=self.marker_map.add_mm)
         self.prev, self.motion, self.motion_s, self.last_t = None, np.eye(4), None, None
         self.prev_feat = self.feat_pose = self.refind_feat = None
+        self.rgbd_ref = None
         self.hold, self.cue, self.unconfirmed = 0, {}, None
         self.recovery_search = SearchBudget()
         self.shape_model, self.shape_t = None, None

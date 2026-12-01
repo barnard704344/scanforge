@@ -1,7 +1,7 @@
 """Repeatable live-tracking benchmark on one raw recording: per-frame time, stalls, loss and doubling.
 
     .venv/bin/python -m tribuutscan.trackbench <recording-dir> [--frames N] [--label x] [--against run.json]
-                                               [--fusion] [--csv]
+                                               [--fusion] [--csv] [--cloud] [--no-hybrid]
 
 Replays a live scan's raw copy in this process through cl.Scanner exactly as the live worker builds its
 frames (depth.LazyFrame with the strided depth, GPU tracking, live coverage, merge process), keeping the
@@ -44,8 +44,9 @@ SLOW_MS = (50.0, 100.0)
 def causes():
     """(owner, attribute, label) of the calls a frame's time is attributed to (inclusive; nested calls
     count in both, so the shares do not sum to the frame)."""
-    from . import gputrack, scene, markers
+    from . import gputrack, scene, markers, rgbdmotion
     return [
+        (rgbdmotion.HybridMotion, 'solve', 'motion: hybrid'),
         (cl.Scanner, "frame_markers", "markers: detect"),
         (cl, "isolate_mask", "object region"),
         (cl.Scanner, "gpu_source", "gpu: frame maps"),
@@ -115,7 +116,7 @@ class Attribution:
         return out
 
 
-def frames_of(directory, ahead=2, colour_motion=False):
+def frames_of(directory, ahead=2, colour_motion=False, hybrid_motion=False):
     """LazyFrames as the live worker makes them: its Reader thread decodes the strided depth and finds the
     markers beside tracking (livescan.Reader, markers_beside), up to `ahead` frames in hand."""
     import queue
@@ -135,6 +136,9 @@ def frames_of(directory, ahead=2, colour_motion=False):
                     frame["markers2d"] = found
                 if colour_motion:
                     frame['tracking_features'] = colour_motion_beside(bufs['color'], bufs['depth'], bufs['bytesperline'])
+                if hybrid_motion:
+                    from .rgbdmotion import prepare
+                    frame['tracking_rgbd'] = prepare(frame)
                 out.put(frame)
         finally:
             out.put(None)
@@ -175,13 +179,16 @@ def doubled(scanner):
         return f"failed: {e}", np.zeros((0, 3))
 
 
-def run(directory, frames=None, log=print, fusion=False):
+def run(directory, frames=None, log=print, fusion=False, hybrid=True, cloud_path=None):
     directory = Path(directory)
     scanner = make_scanner(directory)
+    if not hybrid:
+        scanner.rgbd_motion = None
     rows = []
+    replay_started = time.perf_counter()
     with Attribution(causes()) as att:
         source = frames_of(directory, colour_motion=scanner.scene.mode == 'still' and scanner.orb == 'frame'
-                           and scanner.features is not None)
+                           and scanner.features is not None, hybrid_motion=scanner.rgbd_motion is not None)
         n = 0
         while frames is None or n < frames:
             frame = next(source, None)
@@ -199,6 +206,7 @@ def run(directory, frames=None, log=print, fusion=False):
             if n % 200 == 0:
                 log(f"frame {n}: {np.mean([r['ms'] for r in rows[-200:]]):.1f} ms/frame recently")
         scanner.flush()
+    replay_seconds = time.perf_counter() - replay_started
     markers = marker_health(scanner.marker_map, scanner.stats)
     backend = dict(tracker=scanner.track_with,
                    device=getattr(getattr(scanner.gpu, 'engine', None), 'device_name', None))
@@ -215,6 +223,8 @@ def run(directory, frames=None, log=print, fusion=False):
         for k, v in r["causes"].items():
             slow_causes[k] += v
     ratio, xyz = doubled(scanner)
+    if cloud_path is not None:
+        np.savez_compressed(cloud_path, xyz_mm=xyz)
     tracked = [(i, p) for i, _, p in scanner.track_log if p is not None]
     centre = xyz.mean(0) if len(xyz) else np.zeros(3)
     jumps = [j for k in range(len(scanner.pieces))
@@ -222,6 +232,9 @@ def run(directory, frames=None, log=print, fusion=False):
     stats = scanner.stats
     report = {
         "recording": str(directory.resolve()), "frames": len(rows), "measured": len(timed), "warmup": WARMUP,
+        "replay_seconds": round(replay_seconds, 3),
+        "rgbd_motion": dict(enabled=scanner.rgbd_motion is not None, attempts=stats.get('rgbd_attempts', 0),
+                            seeds=stats.get('rgbd_seeds', 0)),
         "ms": {"mean": round(float(ms.mean()), 2), "p50": round(float(np.percentile(ms, 50)), 2),
                "p90": round(float(np.percentile(ms, 90)), 2), "p99": round(float(np.percentile(ms, 99)), 2),
                "max": round(float(ms.max()), 2)},
@@ -288,11 +301,12 @@ def main():
         print(__doc__)
         sys.exit(2)
     frames = int(opt("--frames")) if opt("--frames") else None
-    report, rows = run(paths[0], frames, fusion="--fusion" in args)
-    against = json.loads(Path(opt("--against")).read_text()) if opt("--against") else None
-    show(report, against)
     BENCH.mkdir(parents=True, exist_ok=True)
     stem = BENCH / f"{time.strftime('%Y%m%d-%H%M%S')}-track-{opt('--label', 'run')}"
+    report, rows = run(paths[0], frames, fusion="--fusion" in args, hybrid='--no-hybrid' not in args,
+                       cloud_path=stem.with_suffix('.npz') if '--cloud' in args else None)
+    against = json.loads(Path(opt("--against")).read_text()) if opt("--against") else None
+    show(report, against)
     stem.with_suffix(".json").write_text(json.dumps(report, indent=2))
     if "--csv" in args:
         with open(stem.with_suffix(".csv"), "w") as f:

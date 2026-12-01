@@ -7,6 +7,17 @@ the saved model, and smooth/symmetric views can remain ambiguous.
 
 ## What happens automatically
 
+- Still-scene GPU capture also uses Open3D hybrid RGB-D motion: a small image
+  pyramid jointly fits registered brightness and measured depth against the last
+  trusted frame, before projecting the subject region into the new view. Existing
+  sparse colour matches can still supply the subsequent pose seed. The normal
+  volume fit, marker agreement and motion checks decide whether anything is added.
+  Dense motion is not a recovery method: it is skipped after loss, across an input
+  gap, during provisional recovery, for an explicit new piece and when the object
+  turns. Only trusted frames advance its reference. Missing depth/colour, a failed
+  solve or non-rectified depth calibration leaves the existing tracker in charge.
+  This assists continuous tracking; it does not guarantee an unambiguous pose on
+  a plain or reflective surface.
 - Still-object capture uses depth-verified colour motion on every frame to seed
   GPU pose estimation, before tracking fails. This helps preserve camera rotation
   around a smooth mug, where shape alone can slide while still reporting Locked.

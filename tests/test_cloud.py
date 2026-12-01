@@ -1350,7 +1350,7 @@ def test_coverage_is_full_volume_after_fusion_and_throttled_without_changing_tra
     reference = object()
     sequence = []
     codes = np.full((4, 8), 80, np.uint8)
-    state = NS(live_view=True, gpu_fused=0, pose=np.eye(4))
+    state = NS(live_view=True, gpu_fused=0, pose=np.eye(4), rgbd_motion=None, stats={}, unconfirmed=None)
     def feed(frame, index):
         sequence.append('fuse')
         state.gpu_fused += 1

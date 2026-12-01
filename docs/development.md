@@ -142,6 +142,8 @@ For tracking stalls, replay a live take's raw copy with the per-frame benchmark:
 ```bash
 .venv/bin/python -m tribuutscan.trackbench <take>/<stamp>-rec --label x --csv
 .venv/bin/python -m tribuutscan.trackbench <take>/<stamp>-rec --against captures/bench/<run>.json
+.venv/bin/python -m tribuutscan.trackbench <take>/<stamp>-rec --label hybrid --csv --cloud
+.venv/bin/python -m tribuutscan.trackbench <take>/<stamp>-rec --label control --csv --cloud --no-hybrid
 ```
 
 It replays the take in-process exactly as the live worker builds frames, including
@@ -149,6 +151,14 @@ its aim and automatic marker aim. It reports ms/frame percentiles, frames over 5
 and 100 ms, time per cause (also for the slow frames alone), statuses and recovery
 counters, marker-map health, pose jumps and the doubled-surface ratio. Merge-process
 timing makes repeat runs differ slightly, so compare against repeated baselines.
+`--no-hybrid` disables only the dense RGB-D motion proposal for a matching control.
+`--cloud` writes an ignored NPZ beside the report: `xyz_mm` contains the output
+cloud in camera-world millimetres. Inspect geometry as well as counters: the
+doubled-surface metric can miss duplicated mug handles. `replay_seconds` includes
+frame reading/preparation, warm-up and final merge draining, excludes output
+metrics, and is not a live-capture FPS measurement. The `rgbd_motion` report and
+saved session counters record attempts and accepted motion seeds. A seed still
+needs to pass normal tracking; its count is not a count of accepted/fused poses.
 Pause and Cancel also log a compact scan summary with counts, mean tracking time,
 recovery outcomes and frame-status counts. This operational summary remains in
 Messages/viewer.log after Cancel deletes the raw take. It cannot reconstruct the

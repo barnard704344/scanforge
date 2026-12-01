@@ -148,7 +148,8 @@ class Reader(threading.Thread):
         super().__init__(daemon=True)
         self.commands, self.out = commands, queue.Queue()
         self.colour_motion = False
-        self.decode_s = 0.0  # time spent decoding (beside tracking)
+        self.hybrid_motion = False
+        self.decode_s = 0.0  # reader preparation time (depth, markers and colour motion)
 
     def run(self):
         while True:
@@ -156,8 +157,13 @@ class Reader(threading.Thread):
             if cmd[0] == "frame":
                 t = time.perf_counter()
                 _, yuyv, _, depth_buf, bytesperline, _ = cmd
+                depth4, cleared = decode_strided(depth_buf, fr.W, fr.H, bytesperline)
                 motion = colour_motion_beside(yuyv, depth_buf, bytesperline) if self.colour_motion else None
-                cmd = (*cmd, *decode_strided(depth_buf, fr.W, fr.H, bytesperline), markers_beside(yuyv), motion)
+                rgbd = None
+                if self.hybrid_motion:
+                    from .rgbdmotion import prepare
+                    rgbd = prepare(dict(yuyv=yuyv, depth4=depth4, shape=(fr.H, fr.W)))
+                cmd = (*cmd, depth4, cleared, markers_beside(yuyv), motion, rgbd)
                 self.decode_s += time.perf_counter() - t
             self.out.put(cmd)
             if cmd[0] == "quit":
@@ -194,7 +200,8 @@ def scan_summary(scanner, timing):
     return (f"scan summary: {stats.get('frames', 0)} frames, {stats.get('lost', 0)} lost, "
             f"{stats.get('merged', 0)} merged; tracking mean {mean:.1f} ms; "
             f"recovery confirmed {stats.get('recovery_confirmed', 0)}, "
-            f"rejected {stats.get('recovery_rejected', 0)}; states {dict(states)}")
+            f"rejected {stats.get('recovery_rejected', 0)}; "
+            f"RGB-D seeds {stats.get('rgbd_seeds', 0)}/{stats.get('rgbd_attempts', 0)}; states {dict(states)}")
 
 
 class ScanProgress:
@@ -678,6 +685,7 @@ def run(commands, replies, port=view3d.PORT, auth_token=None):
                     source.scanner.auto_marker_aim = bool(capture.get('automatic_aim', False))
                 reader.colour_motion = (source.scanner.scene.mode == 'still' and source.scanner.orb == 'frame'
                                         and source.scanner.features is not None)
+                reader.hybrid_motion = source.scanner.rgbd_motion is not None
                 capture = dict(capture, scene_mode=getattr(source.scanner.scene, "mode", scene_mode))
                 if capture:
                     source.scanner.stats["capture"] = capture  # (session.json takes every stats key)
@@ -714,6 +722,8 @@ def run(commands, replies, port=view3d.PORT, auth_token=None):
                 frame["markers2d"] = beside[0]
             if len(beside) > 1 and beside[1] is not None:
                 frame['tracking_features'] = beside[1]
+            if len(beside) > 2:
+                frame['tracking_rgbd'] = beside[2]
             with source.lock:
                 s = source.scanner
                 before_piece = len(s.pieces)
@@ -838,7 +848,7 @@ def run(commands, replies, port=view3d.PORT, auth_token=None):
             n = max(timing["frames"], 1)
             replies.put(("log", f"worker: {timing['frames']} frames; per frame: tracking {1000 * timing['feed'] / n:.0f} ms, "
                                 f"raw copy {1000 * timing['raw'] / n:.0f} ms, waiting for frames "
-                                f"{1000 * timing['wait'] / n:.0f} ms, decode beside tracking "
+                                f"{1000 * timing['wait'] / n:.0f} ms, frame preparation beside tracking "
                                 f"{1000 * (reader.decode_s - decoded_at_start) / n:.0f} ms"
                                 f"; lost {source.scanner.stats['lost']}, found again {source.scanner.stats['relocked']} "
                                 f"({source.scanner.stats['shape_refinds']} by shape)"

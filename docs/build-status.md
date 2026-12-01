@@ -3,6 +3,58 @@
 Documentation checkpoint: 1 December 2026. This describes implementation and
 known validation gaps, not a hardware certification or release guarantee.
 
+### Open3D hybrid RGB-D motion assistance — 1 December 2026
+
+Still-scene GPU capture now supplements motion prediction with Open3D's hybrid
+colour-and-depth odometry on a quarter-resolution image pyramid. Registered raw
+brightness and calibrated depth jointly estimate motion from the last trusted
+frame before subject selection; existing ORB seeding remains available and the
+volume tracker still refines and validates poses. This is motion assistance,
+not a replacement for the volume tracker or a weaker recovery rule. Preparation
+runs in the reader alongside tracking, and prepared arrays are not sent to the
+merge process. The existing Open3D dependency supplies the MIT implementation;
+no new package, learned model or additional GPU volume is needed.
+
+Matching NVIDIA GPU replays used the same code and complete recorded inputs,
+with only dense assistance toggled using `--no-hybrid`:
+
+| Take | Dense assistance | Lost frames | Merged views | Mean feed time | Replay wall time |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1,415-frame duplicate-handle take | Off | 571 | 98 | 36.03 ms | 68.638 s |
+| Same take | On | 509 | 106 | 37.86 ms | 75.582 s |
+| 2,658-frame longer mug take | Off | 1,296 | 167 | 42.67 ms | 145.965 s |
+| Same take | On | 384 | 277 | 45.44 ms | 155.145 s |
+
+These individual replays report about 11% and 70% fewer lost frames respectively,
+with roughly 5–7% higher mean feed time. Wall time also increases and includes
+frame preparation, warm-up and final merge draining. These are offline replay
+comparisons against the currently deployed continuous-ORB build, not against
+the original physical takes, and are not a claim of sustained capture FPS.
+The longer take retains 205,189 output points versus 133,708 in the control.
+Exported-cloud inspection shows one handle in the shorter assisted replay and
+greater coverage in the longer replay; some edge/layering errors remain. A low
+doubled-surface metric alone is still insufficient evidence of correct geometry.
+
+Dense references advance only after trusted tracking and reset for a new piece
+or invalid/repeated/backwards timestamps. Dense motion is skipped during loss,
+input gaps, recovery confirmation and object rotation. Unsupported distorted
+depth calibration, insufficient depth or a failed solve falls back to the
+existing tracker. Pose proposals must pass the normal motion, volume and marker
+checks before fusion. Fresh physical acceptance remains necessary for tracking
+quality, layered edges and responsiveness.
+
+Reports and optional `xyz_mm` NPZ clouds remain private under ignored
+`captures/bench/`, with labels `integrated-hybrid`,
+`integrated-no-hybrid-control`, `long-mug-hybrid` and
+`long-mug-no-hybrid-control`. The earlier standalone experimental harness was
+not used for the matching comparisons above.
+
+The seven-module hybrid/cloud/recovery/live-worker/viewer/host/runtime suite
+passed 191 checks. The final hybrid/live-worker rerun passed 29 checks, including
+real dense recovery of a textured plane's known translation, transform units,
+valid-depth overlap, invalid timestamps, recovery isolation and frame/control
+ordering. These checks do not replace the fresh physical scanner trial.
+
 ### Live capture isolation investigation — 1 December 2026
 
 The next take, `20261201-132118-live-scan`, visibly duplicated the mug handle.
