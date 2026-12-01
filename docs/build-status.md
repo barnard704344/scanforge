@@ -3,6 +3,38 @@
 Documentation checkpoint: 1 December 2026. This describes implementation and
 known validation gaps, not a hardware certification or release guarantee.
 
+### Off-centre automatic startup — 1 December 2026
+
+A newly preserved 125-frame mug take reproduced immediate loss: only its first
+frame tracked, leaving an 847-point sliver of the handle. Processing was keeping
+up at about 30 FPS. The initial central search saw the handle but missed the much
+larger mug body just outside that circle. It therefore built a fragile first
+model despite substantial depth elsewhere in the image.
+
+Automatic selection now checks a bounded area beside the measured central
+component for a body with over four times the depth support at a comparable
+distance. Explicit picks are unchanged; without a substantial central anchor it
+does not jump elsewhere in the view. On the first recorded frame, automatic
+selection changes from 288 handle samples to 3,050 body samples, and the cleaned
+initial merge increases from 847 to 9,706 points. The off-centre regression first
+failed on the earlier selector and passed after the fix.
+
+Two NVIDIA GPU replays used the same 125 recorded frames/timestamps, with only
+the startup target changed to the pixel selected by the corrected algorithm:
+
+| Startup target | Tracked frames | Lost frames | Merged views | Saved-quality points |
+| --- | ---: | ---: | ---: | ---: |
+| Original handle | 1 | 124 | 1 | 0 (only one observation) |
+| Corrected body | 87 | 38 | 9 | 26,935 |
+
+The corrected replay tracks frames 0–86 consecutively. Its first loss is frame
+87, where the mug has left the usable depth image; later frames show the camera
+moving away with motion blur. No pose jumps were detected, and the doubled-surface
+metric was zero. These replay results validate this startup failure; a fresh
+physical take remains necessary for acceptance. The cloud, viewer, recovery and
+live-worker suites passed 144 checks, including explicit-target and distant
+background selection guards.
+
 ### Live CPU scheduling and loss diagnostics — 1 December 2026
 
 Repeated poor scanning prompted a profile of a preserved 300-frame recording on

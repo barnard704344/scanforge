@@ -1326,6 +1326,24 @@ def test_automatic_aim_does_not_trade_the_object_for_a_larger_distant_background
     assert chosen[:1000].all() and not chosen[1000:].any()
 
 
+def test_automatic_aim_checks_beside_a_handle_for_the_larger_offcentre_body():
+    rng = np.random.default_rng(114225)
+    handle = np.c_[rng.uniform(20, 25, 288), rng.uniform(-20, 30, 288), np.full(288, 306.)]
+    body = np.c_[rng.uniform(60, 125, 3050), rng.uniform(-10, 80, 3050), np.full(3050, 240.)]
+    xyz = np.concatenate([handle, body])
+    # Like the failed take: the handle lies near the centre, while the body
+    # begins beyond the original 200-pixel search circle.
+    hp = np.c_[rng.uniform(700, 764, 288), rng.uniform(320, 484, 288)]
+    bp = np.c_[rng.uniform(850, 1140, 3050), rng.uniform(340, 672, 3050)]
+    pix = np.concatenate([hp, bp])
+    chosen = cl.centre_piece(xyz, pix, (800, 1280))
+    assert not chosen[:288].any() and chosen[288:].all()
+    manual = cl.centre_piece(xyz, pix, (800, 1280), at=(728, 396))
+    assert manual[:288].all() and not manual[288:].any()
+    # No substantial central anchor: do not search elsewhere in the frame.
+    assert not cl.centre_piece(body, bp, (800, 1280)).any()
+
+
 def test_coverage_is_full_volume_after_fusion_and_throttled_without_changing_tracker_reference():
     from types import SimpleNamespace as NS
     from unittest.mock import Mock

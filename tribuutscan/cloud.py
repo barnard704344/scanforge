@@ -406,10 +406,32 @@ def centre_piece(xyz, pix, shape, at=None):
     # Compare support at the target's depth, not against a large distant wall.
     pieces = [(size, piece) for size, piece, z in pieces if abs(z - anchor) <= 0.35 * anchor]
     minimum = max(32, max((size for size, _ in pieces), default=0) / 4)
-    for size, piece in pieces:
-        if size >= minimum:
-            return piece
-    return empty
+    chosen = next((piece for size, piece in pieces if size >= minimum), empty)
+    if not chosen.any():
+        return empty
+    # A mug handle can be the only component inside the centre circle while
+    # its much larger body starts just beside that circle. Expand once around
+    # the measured anchor, not across an otherwise empty view. Explicit picks
+    # returned above and must never be silently redirected.
+    bounds = pix[chosen]
+    margin = min(max(24., .75 * np.ptp(bounds, axis=0).max()), min(h, w) * .2)
+    nearby = np.all((pix >= bounds.min(0) - margin) & (pix <= bounds.max(0) + margin), axis=1)
+    candidates = np.flatnonzero(nearby & ~visited)
+    candidates = candidates[np.argsort(distance[candidates])]
+    best_size, best = int(chosen.sum()), chosen
+    for _ in range(8):
+        candidates = candidates[~visited[candidates]]
+        if not len(candidates):
+            break
+        seeds = empty.copy()
+        seeds[candidates[0]] = True
+        piece = connected_piece(xyz, seeds)
+        visited |= piece
+        size = int(piece.sum())
+        if size > 4 * int(chosen.sum()) and size > best_size \
+                and abs(float(np.median(xyz[piece, 2])) - anchor) <= .35 * anchor:
+            best_size, best = size, piece
+    return best
 
 
 def target_on_plane(xyz, pix, shape, n, c, seeds=None, at=None):

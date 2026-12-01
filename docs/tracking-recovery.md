@@ -7,6 +7,12 @@ the saved model, and smooth/symmetric views can remain ambiguous.
 
 ## What happens automatically
 
+- Automatic selection checks immediately beside a substantial central component
+  for a body with more than four times its depth support at a comparable distance.
+  This avoids starting on a detached mug handle when the body begins just beyond
+  the central search circle. The extra search stays bounded around the measured
+  component; it does not search across an otherwise empty view. Explicit clicks
+  still select only the clicked component.
 - For a new live take with automatic aiming, three or more markers with usable
   depth can seed the starting subject component. This prevents an aim on the
   background from building the first tracking model away from the marked part.
