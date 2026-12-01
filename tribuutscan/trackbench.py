@@ -18,11 +18,15 @@ per-frame CSV with --csv).
 """
 import functools
 import json
+import os
 import sys
 import threading
 import time
 from collections import Counter, defaultdict
 from pathlib import Path
+
+from .runtime import realtime_threads
+realtime_threads()
 
 import numpy as np
 
@@ -193,6 +197,8 @@ def run(directory, frames=None, log=print, fusion=False):
                 log(f"frame {n}: {np.mean([r['ms'] for r in rows[-200:]]):.1f} ms/frame recently")
         scanner.flush()
     markers = marker_health(scanner.marker_map, scanner.stats)
+    backend = dict(tracker=scanner.track_with,
+                   device=getattr(getattr(scanner.gpu, 'engine', None), 'device_name', None))
     scanner.close()
     timed = [r for r in rows if r["i"] >= WARMUP]
     ms = np.array([r["ms"] for r in timed]) if timed else np.zeros(1)
@@ -234,6 +240,9 @@ def run(directory, frames=None, log=print, fusion=False):
         "coverage": {k: stats.get(k, 0) for k in ("coverage_reused", "coverage_deferred")},
         "gpu_ms": stats.get("gpu_ms"),
         "camera": {"source": calib.CAMERA.source},
+        "backend": backend,
+        "native_threads": {name: os.environ.get(name) for name in
+                           ('OPENCV_FOR_THREADS_NUM', 'OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS')},
     }
     if fusion:
         from . import fusion as fu

@@ -121,6 +121,13 @@ and `test_saved_lasso_ui.mjs`. See [local cleanup](local-cleanup.md).
 
 ## Measuring performance
 
+Live capture and tracking benchmarks default to bounded native CPU pools:
+`OPENCV_FOR_THREADS_NUM=1`, `OMP_NUM_THREADS=2` and `OPENBLAS_NUM_THREADS=1`.
+The settings propagate to spawned scan/merge workers; explicit environment
+values are preserved. Set overrides before launching the host or benchmark so
+native libraries read them before import. The benchmark JSON records these
+settings and the actual tracker/device; a CPU fallback is not a GPU result.
+
 Measure camera delivery, processed/tracked frames and geometry acceptance
 separately. Record commit, adapter/driver, scene, settings, warm-up, duration,
 recording mode and competing workloads. Use repeatable saved input for comparisons,
@@ -142,6 +149,10 @@ its aim and automatic marker aim. It reports ms/frame percentiles, frames over 5
 and 100 ms, time per cause (also for the slow frames alone), statuses and recovery
 counters, marker-map health, pose jumps and the doubled-surface ratio. Merge-process
 timing makes repeat runs differ slightly, so compare against repeated baselines.
+Pause and Cancel also log a compact scan summary with counts, mean tracking time,
+recovery outcomes and frame-status counts. This operational summary remains in
+Messages/viewer.log after Cancel deletes the raw take. It cannot reconstruct the
+trajectory or replace a preserved recording for a reproduction.
 A replay feeds every recorded frame however long the previous one took, so it
 cannot show the live benefit of shorter frames (less motion between processed
 frames).

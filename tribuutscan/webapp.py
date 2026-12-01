@@ -29,6 +29,9 @@ from urllib.parse import parse_qs, urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 import webbrowser
 
+from .runtime import realtime_threads
+realtime_threads()
+
 import numpy as np
 
 from . import controller as core

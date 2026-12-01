@@ -25,6 +25,9 @@ import multiprocessing
 import queue
 import time
 
+from .runtime import realtime_threads
+realtime_threads()
+
 import numpy as np
 
 CLOUD_ARRAYS = ("keys", "xyz", "rgb", "n", "nrm", "seen")

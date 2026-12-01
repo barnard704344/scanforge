@@ -15,6 +15,10 @@ import sys
 import threading
 import time
 from pathlib import Path
+
+from .runtime import realtime_threads
+realtime_threads()
+
 import numpy as np
 from . import frames as fr
 from . import calib, cloud, gpu, imu, livescan, markers, pointcloud, sysinfo, usbdepth, v4l2, vendor

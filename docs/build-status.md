@@ -3,6 +3,33 @@
 Documentation checkpoint: 1 December 2026. This describes implementation and
 known validation gaps, not a hardware certification or release guarantee.
 
+### Live CPU scheduling and loss diagnostics — 1 December 2026
+
+Repeated poor scanning prompted a profile of a preserved 300-frame recording on
+the NVIDIA RTX 500 Ada laptop GPU. Unbounded OpenCV used 22 threads per process;
+OpenMP and BLAS had no explicit limits. Bounding OpenCV to one thread, OpenMP to
+two and BLAS to one reduced mean tracking time from 122.60 to 84.88 ms and median
+time from 92.87 to 63.44 ms. Frames over 100 ms fell from 125 to 48. Both runs had
+seven lost frames, 52 merged frames, nine confirmed recoveries and the same 0.0018
+doubled-surface metric. These are comparisons on this saved input, not a claim of
+30 FPS, complete recovery or a successful new physical scan.
+
+A clean replay using the code's automatic defaults subsequently measured 87.70
+ms mean, 63.92 ms median and 51 frames over 100 ms, again with seven lost frames
+and a 0.0017 doubled-surface metric. A separate 134.42 ms run overlapped the CPU
+regression suite and is excluded from the speed comparison. The seven-module
+runtime/recovery/capture/viewer/host checks passed 133 tests, and the scanner
+JavaScript suite passed. These runs leave the remaining tracking-loss problem
+open; the recent cancelled takes were deleted, so a new paused recording is
+needed to reproduce their failures.
+
+The host and benchmark now apply these defaults before numerical libraries load
+in spawned workers, preserving explicit user overrides. Benchmark output records
+the tracker, device and native-thread settings. Pause and Cancel log compact
+frame/loss/recovery/timing summaries, so deleting raw cancelled takes no longer
+removes all operational evidence. The summaries contain no captured imagery and
+cannot replace the raw recording needed to reproduce a failure.
+
 ### Cancelled-take storage — 1 December 2026
 
 Confirmed cancellation now permanently deletes the worker-owned current take,

@@ -1,5 +1,15 @@
 # Troubleshooting
 
+For slow tracking, compare camera FPS with the processed-frame meter: 30 camera
+FPS does not mean the tracker is keeping up. Live capture now bounds native CPU
+thread pools to avoid competing 22-thread operations on small images and point
+sets. Explicit thread environment overrides can change this behaviour.
+
+When reporting a failure, pause the take before cancelling so its raw recording
+and current geometry can be inspected. Cancel deletes those files. Messages keeps
+a compact timing/recovery/status summary after Pause and Cancel, but no image or
+point-cloud backup of a cancelled take.
+
 Use the [user guide](user-guide.md) for the normal workflow. Preserve a problem
 take and its raw recording before trying to repair or reprocess it.
 

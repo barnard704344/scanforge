@@ -31,7 +31,7 @@ Cancelling closes the writer and scanner, then permanently deletes only the curr
 take and its raw copy. A failed cleanup reports the remaining path to the controller.
 """
 import io
-from collections import deque
+from collections import Counter, deque
 import io
 import multiprocessing
 import queue
@@ -171,6 +171,18 @@ class Meter:
                'ms':0 if count==0 else 1000*(self.elapsed-first[3])/count,
                'stages':{k:0 if count==0 else max(0,1000*(stages.get(k,0)-first[4].get(k,0))/count) for k in ('source','raycast','icp','fuse','preview')},
                'tracked':self.tracked,'frames':frames,'merged':merged}
+
+
+def scan_summary(scanner, timing):
+    """Small operational record retained in Messages, including when raw files are deleted."""
+    stats = scanner.stats
+    states = Counter(status for _, status, _ in getattr(scanner, 'track_log', []))
+    mean = 1000 * timing.get('feed', 0.) / max(timing.get('frames', 0), 1)
+    return (f"scan summary: {stats.get('frames', 0)} frames, {stats.get('lost', 0)} lost, "
+            f"{stats.get('merged', 0)} merged; tracking mean {mean:.1f} ms; "
+            f"recovery confirmed {stats.get('recovery_confirmed', 0)}, "
+            f"rejected {stats.get('recovery_rejected', 0)}; states {dict(states)}")
+
 
 class ScanProgress:
     """Separate frames reaching tracking, pose recovery, and the active piece's point count."""
@@ -740,6 +752,7 @@ def run(commands, replies, port=view3d.PORT, auth_token=None):
                 source.piece_sampled_at = float("-inf")
             if recorder is not None:
                 recorder.drain()
+            replies.put(("log", scan_summary(s, timing)))
             replies.put(("paused",))
         elif kind == "resume" and source.phase == "paused":
             meter=Meter()
@@ -759,6 +772,7 @@ def run(commands, replies, port=view3d.PORT, auth_token=None):
                 scanner, cancelled_dir = source.scanner, out_dir
                 source.reset()
                 out_dir, keep_raw = None, False
+            replies.put(("log", scan_summary(scanner, timing)))
             errors = []
             cleanup_ready = True
             if recorder is not None:
