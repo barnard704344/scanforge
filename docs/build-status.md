@@ -3,6 +3,43 @@
 Documentation checkpoint: 1 December 2026. This describes implementation and
 known validation gaps, not a hardware certification or release guarantee.
 
+### Live capture isolation investigation — 1 December 2026
+
+The subsequently saved 2,658-frame mug recording was used to investigate the
+actual capture process. The physical take reported 2,234 tracked frames, 424
+lost frames, 273 merged views and three confirmed recoveries. Its mean tracking
+time was 30.4 ms at 26.9 processed frames/second. Nearby keys and a detached strip
+of table also entered the saved object, and the live region expanded to about
+240 mm radius. Those are capture-selection and tracking issues, not a reason to
+silently edit the saved result.
+
+Two experimental changes anchored object selection to previously accepted
+8 mm surface cells. A fixed-pose segmentation experiment reduced observations
+outside a 120 mm object radius by about 95%, retaining about 96% of observations
+inside the mug's bounding box. That experiment did not test tracking. Full
+NVIDIA GPU tracking replays exposed regressions:
+
+| Replay, same 2,658 recorded frames | Lost frames | Mean feed time | Doubled-surface metric |
+| --- | ---: | ---: | ---: |
+| Current capture code | 674 | 30.74 ms | 0.0001 |
+| Surface-anchored tracking selection | 885 | 28.93 ms | 0.0009 |
+| Broad tracking source, surface-filtered fusion | 1,245 | 30.22 ms | 0.0002 |
+
+Both experiments were rejected and reverted. A cleaner selection alone is not
+an improvement when it removes support needed by the tracker. The baseline
+tracked its first 1,980 frames consecutively; the first experiment lost tracking
+at frame 1,529. These are individual replays, with asynchronous merging and
+different recovery histories; they are not a physical before/after comparison
+or proof that the baseline reproduces every loss in the original take.
+
+No new capture algorithm was deployed from this investigation. Future changes
+need to preserve tracking support while rejecting clutter from captured object
+geometry, and must be checked with full pose-estimation replays rather than
+fixed-pose selection scores alone. The saved scan and raw recording are intact.
+Local benchmark reports use labels `live-isolation-baseline`,
+`live-isolation-surface` and `live-fusion-isolation` under ignored
+`captures/bench/`; captured imagery is not committed.
+
 ### Off-centre automatic startup — 1 December 2026
 
 A newly preserved 125-frame mug take reproduced immediate loss: only its first
