@@ -5,6 +5,44 @@ known validation gaps, not a hardware certification or release guarantee.
 
 ### Live capture isolation investigation — 1 December 2026
 
+The next take, `20261201-132118-live-scan`, visibly duplicated the mug handle.
+It was preserved from its paused state with its 1,415 frames and raw source.
+Reconstructing merged object samples in three frame ranges establishes that
+frames 0–199 put the handle on one side and frames 200–606 put it on the other
+side in the same world coordinates. The first reported loss is frame 607;
+the one confirmed recovery is at frame 1,064. The duplicate therefore starts
+during uninterrupted tracking, before recovery. Post-save optimisation only
+corrected the object by at most 0.72 mm / 0.85 degrees and did not repair it.
+
+This exposes a limitation of the existing recovery guard: uninterrupted poses
+can still be accepted from severely underconstrained shape fits. In tracked
+frames 200–399 the median shape degeneracy is 0.000259, well below the 0.005
+recovery constraint threshold. Experiments rejecting extremely weak continuous
+fits, adding a colour-verified retry, or holding their fusion did not establish
+a safe fix. On the same first 1,200 recorded frames, they reported respectively
+771, 779 and 569 lost frames versus 463 for the current code. None was deployed.
+The doubled-surface metric was zero even on the baseline that reproduces this
+take's failure; it must not be treated as proof that a mug has one handle.
+Inspect geometry and its contributing frame ranges as well as counters.
+
+Continuous depth-verified colour-motion seeding was then tested on all 1,415
+frames. Its output cloud showed one handle rather than the opposing handles in
+the original take. This uses the existing frame-by-frame ORB path for still-mode
+GPU tracking instead of waiting for a failed fit. Feature extraction is prepared
+in the live reader; the pose solve consumes the matching frame's features. A
+second replay with that preparation retained the same 837 tracked statuses,
+571 lost frames, 98 merged views and output-point count as the inline trial.
+The prepared replay measured 38.66 ms mean feed time and 28.21 ms median; this
+excludes waiting for the reader and is not an end-to-end FPS claim. The original
+physical take reported 533 lost frames, so this validates the observed geometry
+improvement on one recording, not a reduction in losses or physical acceptance.
+Whole-scene prepared features are ignored for object-only tracking. No weaker
+recovery acceptance or synthetic geometry is introduced. A fresh physical trial
+remains necessary, especially for responsiveness and plain/blurred views.
+The final recovery/live-worker checks passed 41 tests, including prepared-feature
+reuse without a second depth decode, object-only masking and frame/control order.
+The cloud, viewer, web-host and runtime checks also passed during this change.
+
 The subsequently saved 2,658-frame mug recording was used to investigate the
 actual capture process. The physical take reported 2,234 tracked frames, 424
 lost frames, 273 merged views and three confirmed recoveries. Its mean tracking

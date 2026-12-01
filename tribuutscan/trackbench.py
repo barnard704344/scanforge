@@ -115,11 +115,11 @@ class Attribution:
         return out
 
 
-def frames_of(directory, ahead=2):
+def frames_of(directory, ahead=2, colour_motion=False):
     """LazyFrames as the live worker makes them: its Reader thread decodes the strided depth and finds the
     markers beside tracking (livescan.Reader, markers_beside), up to `ahead` frames in hand."""
     import queue
-    from .livescan import markers_beside
+    from .livescan import markers_beside, colour_motion_beside
     out = queue.Queue(maxsize=ahead)
 
     def read():
@@ -133,6 +133,8 @@ def frames_of(directory, ahead=2):
                 found = markers_beside(bufs["color"])
                 if found is not None:
                     frame["markers2d"] = found
+                if colour_motion:
+                    frame['tracking_features'] = colour_motion_beside(bufs['color'], bufs['depth'], bufs['bytesperline'])
                 out.put(frame)
         finally:
             out.put(None)
@@ -178,7 +180,8 @@ def run(directory, frames=None, log=print, fusion=False):
     scanner = make_scanner(directory)
     rows = []
     with Attribution(causes()) as att:
-        source = frames_of(directory)
+        source = frames_of(directory, colour_motion=scanner.scene.mode == 'still' and scanner.orb == 'frame'
+                           and scanner.features is not None)
         n = 0
         while frames is None or n < frames:
             frame = next(source, None)

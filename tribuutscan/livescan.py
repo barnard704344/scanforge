@@ -127,15 +127,27 @@ def markers_beside(yuyv):
         return None
 
 
+def colour_motion_beside(yuyv, depth_buf, bytesperline):
+    """Prepare still-scene colour features beside the GPU pose solve."""
+    if yuyv is None:
+        return None
+    from . import features
+    from .depth import decode_depth
+    depth = decode_depth(depth_buf, fr.W, fr.H, bytesperline)
+    return features.extract(features.luma_of({'yuyv': yuyv, 'shape': (fr.H, fr.W)}), depth)
+
+
 class Reader(threading.Thread):
     """Takes the viewer's commands off its queue beside tracking, in the order they came, frames as
     (*command, every-4th-pixel depth, cleared rows): depth.decode_strided, with the garbled-row check.
-    The full depth stays packed (depth.LazyFrame): the GPU unpacks it for tracking, the merge process
-    for itself (the full decode here took 14 ms a frame beside tracking, holding the GIL)."""
+    The GPU unpacks its own tracking depth. Still-scene colour motion additionally
+    decodes depth here to prepare its registered features beside the pose solve.
+    Optional marker detections and colour features travel with their own frame."""
 
     def __init__(self, commands):
         super().__init__(daemon=True)
         self.commands, self.out = commands, queue.Queue()
+        self.colour_motion = False
         self.decode_s = 0.0  # time spent decoding (beside tracking)
 
     def run(self):
@@ -144,7 +156,8 @@ class Reader(threading.Thread):
             if cmd[0] == "frame":
                 t = time.perf_counter()
                 _, yuyv, _, depth_buf, bytesperline, _ = cmd
-                cmd = (*cmd, *decode_strided(depth_buf, fr.W, fr.H, bytesperline), markers_beside(yuyv))
+                motion = colour_motion_beside(yuyv, depth_buf, bytesperline) if self.colour_motion else None
+                cmd = (*cmd, *decode_strided(depth_buf, fr.W, fr.H, bytesperline), markers_beside(yuyv), motion)
                 self.decode_s += time.perf_counter() - t
             self.out.put(cmd)
             if cmd[0] == "quit":
@@ -663,6 +676,8 @@ def run(commands, replies, port=view3d.PORT, auth_token=None):
                                                     merge_process=True, aim=capture.get("aim"))
                 if not continue_from:
                     source.scanner.auto_marker_aim = bool(capture.get('automatic_aim', False))
+                reader.colour_motion = (source.scanner.scene.mode == 'still' and source.scanner.orb == 'frame'
+                                        and source.scanner.features is not None)
                 capture = dict(capture, scene_mode=getattr(source.scanner.scene, "mode", scene_mode))
                 if capture:
                     source.scanner.stats["capture"] = capture  # (session.json takes every stats key)
@@ -697,6 +712,8 @@ def run(commands, replies, port=view3d.PORT, auth_token=None):
                               shape=(fr.H, fr.W), t=t_d, skew_ms=(t_c - t_d) * 1000)  # colour per point
             if beside and beside[0] is not None:
                 frame["markers2d"] = beside[0]
+            if len(beside) > 1 and beside[1] is not None:
+                frame['tracking_features'] = beside[1]
             with source.lock:
                 s = source.scanner
                 before_piece = len(s.pieces)

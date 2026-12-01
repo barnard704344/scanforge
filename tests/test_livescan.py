@@ -105,9 +105,33 @@ def test_the_reader_decodes_every_4th_pixel_beside_tracking_and_keeps_the_order(
             full = decode_depth(c[3], fr.W, fr.H, c[4])
             # (*command, strided depth, cleared rows (none garbled), markers found beside tracking: none in
             # these placeholder colour bytes, so the tracker looks itself)
-            assert g[:-3] == c and (g[-3] == full[::4, ::4]).all() and g[-2] is None and g[-1] is None
+            assert g[:-4] == c and (g[-4] == full[::4, ::4]).all()
+            assert g[-3] is None and g[-2] is None and g[-1] is None
         else:
             assert g == c
+
+
+def test_reader_attaches_colour_motion_to_its_frame_without_reordering_controls():
+    import queue
+    from unittest.mock import patch
+    commands = queue.Queue()
+    frame = ('frame', b'colour', None, b'depth', 2240, (1., 1., 1.))
+    for cmd in (frame, ('pause',), ('quit',)):
+        commands.put(cmd)
+    features = (np.ones((30, 3)), np.zeros((30, 32), np.uint8))
+    with patch.object(livescan, 'colour_motion_beside', return_value=features) as prepare, \
+            patch.object(livescan, 'markers_beside', return_value=None), \
+            patch.object(livescan, 'decode_strided', return_value=(np.ones((2, 2)), None)):
+        reader = livescan.Reader(commands)
+        reader.colour_motion = True
+        reader.start()
+        reader.join(5)
+        assert not reader.is_alive()
+        result = reader.out.get_nowait()
+        assert result[:len(frame)] == frame and result[-1] is features
+        assert reader.out.get_nowait() == ('pause',)
+        assert reader.out.get_nowait() == ('quit',)
+        prepare.assert_called_once_with(b'colour', b'depth', 2240)
 
 
 def test_stop_makes_the_mesh_after_optimise():
@@ -446,7 +470,8 @@ def test_cancel_active_and_paused_takes_deletes_raw_preserves_source_and_allows_
     class Scan:
         def __init__(self, *args, **kwargs):
             self.stats = dict(frames=0, merged=0, tracking=False)
-            self.scene = NS(plane=None)
+            self.scene = NS(plane=None, mode=kwargs.get('mode', 'still'))
+            self.orb, self.features = 'demand', None
             self.cue, self.pieces = {}, []
             self.last_view = self.view_codes = None
             self.points_kept, self.object_turns = 0, False

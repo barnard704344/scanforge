@@ -822,7 +822,7 @@ class Scanner:
         self.stats["tracker"] = track_with
         on_gpu = track_with == "gpu"
         self.seg_stride = max(4, 2 * self.stride) if on_gpu else self.stride  # tracking independent of output spacing
-        self.orb = "demand" if on_gpu else "frame"  # ORB on keyframes and retries (GPU), or on every frame
+        self.orb = "demand" if on_gpu and mode != 'still' else "frame"  # still scenes need motion cues before loss
         self.feat_pose = None  # pose of the frame prev_feat belongs to (with orb="demand": the last keyframe)
         self.orb_job = None  # orb="demand": the last keyframe's ORB, extracted beside tracking (merge thread)
         # The joint solve runs against the model (the cloud so far) once there is one, else the previous
@@ -1112,7 +1112,10 @@ class Scanner:
                 marker_pts = self.frame_markers(frame)
             feat = None
             if self.features is not None and self.orb == "frame":  # colour features: a starting pose
-                feat = self.features.extract(self.features.luma_of(frame), frame["depth"], self.orb_mask(pix))
+                mask_pixels = self.orb_mask(pix)
+                feat = frame.get('tracking_features') if mask_pixels is None else None
+                if feat is None:
+                    feat = self.features.extract(self.features.luma_of(frame), frame["depth"], mask_pixels)
                 if self.prev is not None and self.prev_feat is not None:
                     found, _ = self.features.relative_pose(feat, self.prev_feat, self.rng)
                     self.cue = {"features": bool(found is not None and plausible_step(found, xyz))}

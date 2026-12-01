@@ -56,6 +56,36 @@ def test_recovery_needs_constrained_shape_or_three_fitted_markers():
         assert accepted(dict(info, degeneracy=0.), step, xyz)
 
 
+def test_frame_colour_motion_uses_prepared_features_without_decoding_depth_again():
+    with scanner() as s:
+        s.scene.mode = 'still'
+        s.scene.observe = Mock()
+        s.scene.masks = Mock(return_value=(np.ones(1300, bool), np.zeros(1300, bool)))
+        s.colours.learn = Mock()
+        s.room_settled = Mock(return_value=True)
+        s.lost_run = 0
+        s.orb = 'frame'
+        s.features = Mock()
+        s.features.extract.side_effect = AssertionError('prepared frame must not be extracted again')
+        s.prev_feat = None
+        features = (np.ones((30, 3)), np.zeros((30, 32), np.uint8))
+        assert not s.feed({'t': 1.03, 'tracking_features': features})
+        assert s.prev_feat is features and s.gpu_fused == 1
+        s.features.extract.assert_not_called()
+
+
+def test_object_only_tracking_does_not_use_prepared_whole_scene_features():
+    with scanner() as s:
+        s.lost_run, s.orb = 0, 'frame'
+        s.features = Mock()
+        features = (np.ones((30, 3)), np.zeros((30, 32), np.uint8))
+        s.features.extract.return_value = features
+        s.prev_feat = None
+        assert not s.feed({'t': 1.03, 'depth': np.zeros((2, 2)), 'tracking_features': ('stale scene', None)})
+        assert s.prev_feat is features
+        assert s.features.extract.call_args.args[2] is not None
+
+
 def test_local_icp_relock_rejects_ambiguous_high_overlap_without_changing_pose():
     from tribuutscan import track
     with scanner() as s:

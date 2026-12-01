@@ -7,6 +7,15 @@ the saved model, and smooth/symmetric views can remain ambiguous.
 
 ## What happens automatically
 
+- Still-object capture uses depth-verified colour motion on every frame to seed
+  GPU pose estimation, before tracking fails. This helps preserve camera rotation
+  around a smooth mug, where shape alone can slide while still reporting Locked.
+  The live reader prepares whole-scene colour features beside tracking. If the
+  object is found to be turning, features are restricted to the object instead;
+  prepared whole-scene features are ignored. GPU free-object capture retains
+  keyframe/retry extraction. Missing colour matches retain the existing motion
+  prediction and shape checks, so plain or blurred views can still drift or lose
+  tracking. Recovery acceptance and confirmation are unchanged.
 - Automatic selection checks immediately beside a substantial central component
   for a body with more than four times its depth support at a comparable distance.
   This avoids starting on a detached mug handle when the body begins just beyond

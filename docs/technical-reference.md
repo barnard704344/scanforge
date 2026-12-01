@@ -50,7 +50,8 @@ its tested unit; calibration and dimensional accuracy need checking on your unit
    independent of the rate accepted by the scan worker.
 2. Decode and prepare depth, select the subject and determine its mask. Table mode
    uses a support plane; free mode avoids that assumption.
-3. Estimate the pose against the fused model. Marker, colour-feature and shape
+3. Estimate the pose against the fused model, seeding still-scene GPU motion from
+   depth-verified colour features on every frame. Marker, colour-feature and shape
    recovery paths help when local tracking fails. Wider searches are paced, confirmed
    feature views are retained by viewpoint, and recovered poses require consecutive
    confirmation before fusion resumes. See [tracking recovery](tracking-recovery.md).
