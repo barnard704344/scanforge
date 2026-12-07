@@ -26,7 +26,3 @@ For a closed tool to subtract from CAD bodies, use **Mesh → Thicken surface**.
 Its independent **Cutting shell · STL (mm)** and **Cutting solid · STEP (mm)**
 exports are described in [cutting shells](cutting-shell.md). STEP uses optional
 FreeCAD libraries on the host and retains faceted geometry.
-
-For a fitted plane/B-spline surface or smooth thickened CAD body, use
-**Mesh → Fit CAD surface** and its separate STEP exports. See
-[surface fitting](surface-fitting.md).

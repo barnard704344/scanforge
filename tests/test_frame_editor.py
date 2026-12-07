@@ -97,6 +97,12 @@ def test_frame_api_pairing_preview_staleness_copy_and_busy_guards():
         def command(action,**data):
             state=service.state();return request('/api/command',dict(action=action,revision=state['revision'],instance=state['instance'],**data))
         assert command('open',name=source.name)[0]==200
+        for _ in range(150):
+            if not service.state()['processing']:break
+            time.sleep(.1)
+        assert not service.state()['job_failed'], service.state().get('job_result')
+        opened=json.loads(request('/model/info.json')[1])
+        name=opened['name']
         cat=json.loads(request('/api/frames/catalogue?scan=source-scan')[1]);assert len(cat['rows'])==7
         preview='/api/frames/preview?'+urlencode(dict(scan=source.name,first=3,last=5,part='moving',signature=cat['signature']))
         assert request(preview)[0]==200
@@ -105,13 +111,7 @@ def test_frame_api_pairing_preview_staleness_copy_and_busy_guards():
         info=json.loads(request('/model/info.json')[1])
         values=dict(name=source.name,model_version=info['version'],operation='frame-exclude',rule=dict(first=3,last=5,signature=cat['signature']))
         assert command('edit-operation',**values)[0]==409
-        status,body,_=command('edit-copy',name=source.name,model_version=info['version']);assert status==200
-        name=json.loads(body)['output']
-        for _ in range(150):
-            state=service.state()
-            if not state['processing'] and state['selected']==name:break
-            time.sleep(.1)
-        info=json.loads(request('/model/info.json')[1]);values.update(name=name,model_version=info['version'])
+        values.update(name=name,model_version=opened['version'])
         with patch.object(service,'processing',SimpleNamespace(poll=lambda:None)):
             assert command('edit-operation',**values)[0]==409
         assert command('edit-operation',**dict(values,rule=dict(first=3,last=5,signature='stale')))[0]==409

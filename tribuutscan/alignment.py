@@ -8,7 +8,7 @@ import tempfile
 import numpy as np
 
 FILES = ('cloud.ply', 'session.json', 'keyframes.npz', 'merged.npz', 'scene.json',
-         'frame_poses.txt', 'track.csv', 'labels.npz', 'cleanup.json', 'regions.json', 'frame-edits.json', 'frame-source.zip')
+         'frame_poses.txt', 'track.csv', 'labels.npz', 'cleanup.json', 'automatic-cleanup.json', 'automatic-cleanup.npz', 'regions.json', 'frame-edits.json', 'frame-source.zip', 'alignment-policies.npz')
 
 
 def rigid(value):
@@ -62,30 +62,38 @@ def metadata(directory):
     return info
 
 
-def compatible(a, b):
-    """The first alignment release handles uncropped, single-piece free-object sessions."""
-    infos = []
-    for directory in (a, b):
+def readable_pair(a,b):
+    """Geometry registration accepts the visible cleaned cloud from either capture mode."""
+    from . import view3d
+    for directory in (a,b):
         version(directory)
-        if any(not (Path(directory) / name).is_file() for name in FILES[1:5]):
-            raise ValueError('Both scans need their saved session, keyframes, merged frames and scene')
-        info = metadata(directory)
-        if (Path(directory) / 'frame-edits.json').exists():
-            raise ValueError('Align separate scans before frame editing, or reset frame edits first')
-        if (Path(directory) / 'cleanup.json').exists():
-            raise ValueError('Align before lasso cleanup, or clear cleanup first')
-        if info.get('mode') != 'free' or info.get('crop') or len(info.get('piece_list') or [0]) > 1:
-            raise ValueError('Use uncropped, single-piece Head / free object scans for this first alignment release')
-        if not isinstance(info.get('camera'), dict) or not info['camera'].get('fingerprint'):
+        if not (Path(directory)/'cloud.ply').is_file():raise ValueError('Choose two saved point clouds')
+        rec=view3d.read_ply(Path(directory)/'cloud.ply')
+        if len(rec)<100:raise ValueError('Each scan needs at least 100 visible points')
+
+
+def compatible(a,b):
+    """Raw-frame merging requires matching calibration; cleanup is snapshotted and baked."""
+    infos=[]
+    for directory in (a,b):
+        version(directory)
+        if any(not (Path(directory)/name).is_file() for name in ('cloud.ply','session.json','keyframes.npz','merged.npz','scene.json')):
+            raise ValueError('Both scans need their saved session and accepted frames for an aligned session')
+        info=metadata(directory)
+        pieces=info.get('piece_list') or []
+        if len(pieces)>1 and any(not p.get('joined') for p in pieces[1:]):
+            raise ValueError('Join unfinished scan pieces before combining this scan')
+        if not isinstance(info.get('camera'),dict) or not info['camera'].get('fingerprint'):
             raise ValueError('Both scans need saved camera calibration fingerprints')
         infos.append(info)
-    if infos[0]['camera']['fingerprint'] != infos[1]['camera']['fingerprint'] or infos[0].get('depth_mode') != infos[1].get('depth_mode'):
+    if infos[0]['camera']['fingerprint']!=infos[1]['camera']['fingerprint'] or infos[0].get('depth_mode')!=infos[1].get('depth_mode'):
         raise ValueError('Scans must use matching camera calibration and depth range')
 
 
 def merge(a, b, out, transform, versions, log=print):
     """Save full session data in a new folder. Do not optimise away the user's alignment."""
-    from . import cloud
+    from . import cloud,alignment_masks
+    from .scene import Scene
     a, b, out = Path(a), Path(b), Path(out)
     if a.resolve() == b.resolve() or out.exists() or out.parent.resolve() != a.parent.resolve():
         raise ValueError('Choose two different scans and a new output in the same capture directory')
@@ -105,6 +113,22 @@ def merge(a, b, out, transform, versions, log=print):
         if not ids or not moving.poses:
             raise ValueError('Both scans need accepted saved frames')
         offset = max(ids) + 1000
+        roots=[alignment_masks.snapshot(reference,a,np.eye(4),0), alignment_masks.snapshot(moving,b,t,offset)]
+        # Bake each source's existing crop, base and manual cleanup into accepted
+        # frame points. The owned policy snapshots also gate raw depth on remeshing.
+        masker=alignment_masks.Masker(roots)
+        try:
+            for scanner,placement,index_offset in ((reference,np.eye(4),0),(moving,t,offset)):
+                poses=dict(scanner.poses)
+                for index,(points,colours,normals) in list(scanner.merged_data.items()):
+                    pose=poses.get(index)
+                    if pose is None:continue
+                    world=points@pose[:3,:3].T+pose[:3,3]*1000
+                    aligned=world@placement[:3,:3].T+placement[:3,3]*1000
+                    keep=masker.keep(index+index_offset,aligned)
+                    scanner.merged_data[index]=(points[keep],colours[keep],normals[keep])
+        finally:masker.close()
+        point_mm=min(reference.cloud.point_mm,moving.cloud.point_mm)
         reference.keyframes += [(i + offset, t @ p, *rest) for i, p, *rest in moving.keyframes]
         reference.poses += [(i + offset, t @ p) for i, p in moving.poses]
         reference.merged_data.update({i + offset: d for i, d in moving.merged_data.items()})
@@ -115,14 +139,21 @@ def merge(a, b, out, transform, versions, log=print):
         reference.sources += [{**s, 'first_index': s['first_index'] + offset} for s in moving.sources]
         for key in ('frames', 'merged', 'lost', 'relocked', 'shape_refinds'):
             reference.stats[key] = reference.stats.get(key, 0) + moving.stats.get(key, 0)
-        reference.crop = None
-        reference.remerge({})
+        reference.crop=None;reference.cleanup=[];reference.automatic=None
+        reference.scene=Scene('free',reference.rng);reference.remove_base=False
+        reference.pieces=[{'first_index':0}];reference.piece_joins=[];reference.left_pieces=[]
+        reference.object_turns=False
+        reference.stats.update(mode='free',pieces=1,cleanup_regions=0,object_turns=False)
+        reference.stats.pop('preparation',None)
+        reference.alignment_policies=roots
+        reference.preset=next((k for k,v in cloud.PRESETS_MM.items() if v==point_mm),reference.preset)
+        reference.remerge({},point_mm=point_mm)
         with tempfile.TemporaryDirectory(prefix='.alignment-', dir=out.parent) as temp:
             stage = Path(temp)
             reference.save(stage)
             (stage / 'alignment.json').write_text(json.dumps(dict(
                 reference=a.name, moving=b.name, transform_viewer_metres=transform.tolist(),
-                source_versions=versions, method='manual-rigid', optimised=False), indent=2))
+                source_versions=versions, method='approved-rigid', cleanup_preserved=True, optimised=False), indent=2))
             if [version(a), version(b)] != versions:
                 raise ValueError('A source scan changed during alignment; output was not published')
             if out.exists():

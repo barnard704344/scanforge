@@ -11,8 +11,8 @@ const camera=new THREE.PerspectiveCamera(45,1,.0001,100), controls=new OrbitCont
 controls.enableDamping=true;
 const ray=new THREE.Raycaster(), pointer=new THREE.Vector2();
 let clouds={}, loaded=null, epoch=0, loading=false, saving=false, awaiting=false, mode=null;
-let manipulation='orbit', drag=null;
-let region=null, regionSelecting=false, regionDrag=null;
+let manipulation='orbit', drag=null, alignmentMode=frameScan?'manual':'auto';
+let region=null, regionSelecting=false, regionDrag=null, autoProposals=[], autoProposalIndex=0;
 const movingBox=new THREE.Box3Helper(new THREE.Box3(),0xffc45c);movingBox.visible=false;scene.add(movingBox);
 let base=new THREE.Matrix4(), past=[], future=[], landmarks={reference:[],moving:[]};
 const nudges=['tx','ty','tz','rx','ry','rz'];
@@ -32,6 +32,9 @@ function buttons(){
  $('frame').disabled=loading||saving||awaiting||!clouds.reference;
  for(const id of ['reference','moving'])$(id).disabled=loading||saving||awaiting;
  for(const id of nudges)$(id).disabled=!ready();
+ for(const id of ['mode-auto','mode-manual'])$(id).disabled=loading||saving||awaiting;
+ for(const id of ['auto-align','auto-engine','auto-overlap'])$(id).disabled=!ready()||!!frameScan;
+ $('auto-other').disabled=!ready()||autoProposals.length<2;
  for(const id of ['refine','select-overlap','match-distance'])$(id).disabled=!ready();
  $('clear-overlap').disabled=!ready()||(!region&&!regionSelecting);
  $('select-overlap').setAttribute('aria-pressed',String(regionSelecting));
@@ -39,9 +42,18 @@ function buttons(){
  syncManipulation();
  $('pair-count').textContent=`Reference: ${landmarks.reference.length} · Moving: ${landmarks.moving.length}`;
 }
+function setAlignmentMode(next){
+ cancelDrag();cancelRegionDrag();regionSelecting=false;manipulation='orbit';pickMode(null);
+ alignmentMode=next;
+ $('manual-panel').hidden=next!=='manual';$('auto-panel').hidden=next!=='auto';
+ for(const name of ['auto','manual'])$('mode-'+name).setAttribute('aria-pressed',String(name===next));
+ buttons();
+}
+for(const name of ['auto','manual'])$('mode-'+name).onclick=()=>setAlignmentMode(name);
 function matrix(){return clouds.moving?.matrix.clone()||new THREE.Matrix4();}
 function apply(m,remember=true){
- clearOverlap();$('refine-report').textContent='Inspect the placement from several angles before saving.';
+ autoProposals=[];$('auto-other').hidden=true;
+ clearOverlap();$('auto-report').textContent='Inspect the placement from several angles before saving.';$('refine-report').textContent='Inspect the placement from several angles before saving.';
  if(remember){past.push(matrix());if(past.length>100)past.shift();future=[];}
  base.copy(m);clouds.moving.matrix.copy(m);clouds.moving.matrixWorldNeedsUpdate=true;
  for(const id of nudges)$(id).value='0';$('fit-report').textContent='';buttons();
@@ -75,7 +87,7 @@ async function fetchCloud(key,name){
 }
 async function loadReference(){
  if(!$('reference').value)return;
- cancelDrag();manipulation='orbit';loading=true;loaded=null;buttons();error();$('result').hidden=true;const id=++epoch;
+ cancelDrag();manipulation='orbit';loading=true;loaded=null;buttons();error();autoProposals=[];$('auto-other').hidden=true;$('result').hidden=true;$('auto-report').textContent='Choose Auto align scans to find their shared shape.';const id=++epoch;
  $('status').textContent='Loading the opened scan as reference…';
  try{
   const [key,buf]=await fetchCloud('reference',$('reference').value);
@@ -88,7 +100,7 @@ async function loadReference(){
 async function load(){
  if(!$('moving').value)return loadReference();
  if($('reference').value===$('moving').value)return error('Choose two different scans.');
- cancelDrag();manipulation='orbit';loading=true;loaded=null;buttons();error();$('result').hidden=true;const id=++epoch;
+ cancelDrag();manipulation='orbit';loading=true;loaded=null;buttons();error();autoProposals=[];$('auto-other').hidden=true;$('result').hidden=true;$('auto-report').textContent='Choose Auto align scans to find their shared shape.';const id=++epoch;
  $('status').textContent='Loading the second scan for alignment…';
  try{
  const names={reference:$('reference').value,moving:$('moving').value};
@@ -284,6 +296,44 @@ $('refine').onclick=async()=>{
  }catch(e){error(e.message);$('refine-report').textContent='Refinement was not applied. Your previous placement is unchanged.';}
  finally{awaiting=false;buttons();}
 };
+function showAutoProposal(result,proposals=null,index=0){
+ apply(new THREE.Matrix4().set(...result.transform.flat()));frame();
+ autoProposals=proposals||[result,...(result.alternatives||[])];autoProposalIndex=index;
+ $('auto-other').hidden=autoProposals.length<2;
+ $('auto-report').textContent=result.kind==='opposite-faces'||result.profile_error_mm!==undefined
+  ?`Top and bottom detected. Outline fit ${result.profile_error_mm.toFixed(2)} mm RMS; rim fit ${result.rim_rmse_mm.toFixed(2)} mm RMS. The faces stay separated using the observed rim. Inspect the opening, edge and thickness before saving. Undo restores the previous placement.${autoProposals.length>1?' Other orientation shows the other matching direction.':''}`
+  :`${result.method}. Surface distance ${result.symmetric_rmse_mm.toFixed(2)} mm RMS; matched moving ${(result.after_overlap*100).toFixed(0)}%, reference ${(result.reference_overlap*100).toFixed(0)}% within ${result.max_distance_mm.toFixed(1)} mm. Sampled surfaces only. Inspect all sides; Undo restores the previous placement.${result.warnings?.length?' '+result.warnings.join('. '):''}`;
+ buttons();
+}
+$('auto-other').onclick=()=>{
+ if(!ready()||autoProposals.length<2)return;
+ const proposals=autoProposals,index=(autoProposalIndex+1)%proposals.length;
+ showAutoProposal(proposals[index],proposals,index);
+};
+$('auto-align').onclick=async()=>{
+ if(!ready()||frameScan||!$('auto-overlap').reportValidity())return;
+ cancelDrag();cancelRegionDrag();regionSelecting=false;pickMode(null);awaiting=true;buttons();error();
+ const id=epoch;
+ $('auto-report').textContent='Searching for the shared shape on the host…';
+ try{
+  const instance=(await api('/api/state')).instance,deadline=Date.now()+150000;
+  const job=await command({action:'alignment-auto',...loaded,engine:$('auto-engine').value,overlap:Number($('auto-overlap').value)/100});
+  for(;;){
+   if(Date.now()>deadline)throw Error('The host is still busy. Check Host status before retrying.');
+   await new Promise(resolve=>setTimeout(resolve,500));const state=await api('/api/state');
+   if(state.instance!==instance)throw Error('Host restarted; reload the scans and retry.');
+   if(state.processing){$('auto-report').textContent=state.job_result||'Matching shared surfaces…';continue;}
+   const proposal=state.alignment_refinement;
+   if(proposal?.job!==job.job)throw Error('Another alignment replaced this result. Retry with the current scans.');
+   if(proposal.error||state.job_failed)throw Error(proposal.error||state.job_result||'Automatic alignment failed');
+   const result=proposal.result;if(!result)throw Error('Automatic alignment returned no proposal');
+   if(id!==epoch)return;
+   showAutoProposal(result);
+   $('status').textContent='Auto alignment preview ready. Inspect, adjust with Manual if needed, then save.';break;
+  }
+ }catch(e){error(e.message);$('auto-report').textContent='Auto alignment was not applied. Your previous placement is unchanged. Use Manual to place scans or pick matching points.';}
+ finally{awaiting=false;buttons();}
+};
 $('centre').onclick=()=>{const a=clouds.reference.geometry.boundingBox.getCenter(new THREE.Vector3()),b=clouds.moving.geometry.boundingBox.getCenter(new THREE.Vector3());apply(new THREE.Matrix4().makeTranslation(...a.sub(b).toArray()));pickMode(null);frame();};
 $('frame').onclick=frame;
 $('reset').onclick=()=>apply(new THREE.Matrix4());
@@ -314,7 +364,9 @@ const animate=()=>{controls.update();if(movingBox.visible&&clouds.moving)movingB
 renderer.setAnimationLoop(animate);
 if(embedded){window.addEventListener('message',event=>{if(event.origin===location.origin&&event.source===parent&&event.data?.type==='alignment-visible'){if(!event.data.visible){cancelDrag();cancelRegionDrag();}renderer.setAnimationLoop(event.data.visible?animate:null);}});parent.postMessage({type:'alignment-ready'},location.origin);}
 try{
+ setAlignmentMode(alignmentMode);
  if(frameScan){
+  $('alignment-modes').hidden=true;
   $('reference').replaceChildren(new Option('Retained frames','reference'));$('moving').replaceChildren(new Option('Selected section','moving'));
   $('reference').value='reference';$('moving').value='moving';
   $('reference').closest('section').hidden=true;$('refine').closest('details').hidden=true;
@@ -331,7 +383,13 @@ try{
  const reference=state.scans.includes(requested)?requested:state.selected;
  if(state.scans.includes(reference))$('reference').value=reference;
  $('load').textContent='Reload previews';
- if($('reference').value)await loadReference();
+ const previous=state.alignment_refinement?.result;
+ if(!state.processing&&!state.job_failed&&previous?.reference===$('reference').value&&state.scans.includes(previous.moving)){
+  $('moving').value=previous.moving;await load();
+  if(loaded&&JSON.stringify(loaded.versions)===JSON.stringify(previous.versions)){
+   showAutoProposal(previous);$('status').textContent='Restored the last auto alignment preview. Inspect, adjust or save the aligned copy.';
+  }
+ }else if($('reference').value)await loadReference();
  else{$('status').textContent='No saved scans yet. Capture a scan, then open it from Files.';buttons();}
 }
 }catch(e){error(e.message);$('load').disabled=true;}

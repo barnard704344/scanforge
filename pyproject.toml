@@ -21,6 +21,8 @@ scan = ["open3d>=0.20", "opencv-python-headless>=4.10"]
 # so any GPU with the system's stock Vulkan (or Metal / DirectX 12) driver, and llvmpipe on the CPU.
 gpu = ["wgpu>=0.32; python_version >= '3.11'"]  # wgpu 0.32 needs Python 3.11+; 3.10 gets the CPU fallback
 
+mesh-tools = ["pymeshlab==2025.7.post1"]
+
 [tool.setuptools]
 packages = ["tribuutscan"]
 

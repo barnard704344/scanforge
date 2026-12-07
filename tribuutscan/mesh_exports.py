@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from tempfile import mkdtemp
 
-NAMES = ("mesh.ply", "mesh.stl", "solid.ply", "mesh.json", "thickened.ply", "thickened.stl", "thickened.step", "thickened.json", "fitted.ply", "fitted.step", "fitted-body.ply", "fitted-body.step", "fitted-body.stl", "fitted-error.ply", "fitted.json")
+NAMES = ("mesh-tools.json", "mesh-repairs.npz", "mesh.ply", "mesh.stl", "solid.ply", "mesh.json", "thickened.ply", "thickened.stl", "thickened.step", "thickened.json", "fitted.ply", "fitted.step", "fitted-body.ply", "fitted-body.step", "fitted-body.stl", "fitted-error.ply", "fitted.json")
 
 
 def retire(directory):

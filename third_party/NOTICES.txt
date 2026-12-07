@@ -1,0 +1,12 @@
+Optional mesh processing backend
+
+PyMeshLab 2025.7.post1 and its bundled MeshLab/VCG components
+Copyright their respective upstream authors, including the CNR-ISTI Visual Computing Lab.
+Source: https://github.com/cnr-isti-vclab/PyMeshLab
+MeshLab source: https://github.com/cnr-isti-vclab/meshlab
+PyMeshLab licence: GNU General Public License version 3; see PyMeshLab-LICENSE.txt.
+Upstream components and bundled libraries retain their respective licences and notices.
+
+The mesh-tools optional dependency runs inside processing workers. Its upstream
+licences apply separately from the MIT notice on Tribuutscan's original source.
+Redistribution including these dependencies must account for their licence terms.

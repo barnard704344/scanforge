@@ -119,9 +119,9 @@ def test_preview_routes_and_source_bound_downloads_are_paired_stale_and_busy_gua
             assert not state['job_failed'],state.get('job_result')
         for url in ['/api/thickness/result?job=test','/api/thickness/mesh.bin?job=test','/model/thickened.step?name=test&version=test']:
             assert guest(url)[0]==401
-        assert command('open',name=source.name)[0]==200
+        assert command('open',name=source.name)[0]==200;finish()
         info=json.loads(request('/model/info.json')[1]);rule=dict(mesh_version=info['mesh'])
-        data=dict(name=source.name,model_version=info['version'],operation='preview-thickness',rule=rule)
+        data=dict(name=info['name'],model_version=info['version'],operation='preview-thickness',rule=rule)
         with patch.object(service,'processing',SimpleNamespace(poll=lambda:None)):
             assert command('edit-operation',**data)[0]==409
         assert command('edit-operation',**dict(data,rule=dict(mesh_version='1')))[0]==409
@@ -130,10 +130,10 @@ def test_preview_routes_and_source_bound_downloads_are_paired_stale_and_busy_gua
         result=json.loads(request('/api/thickness/result?job='+job)[1]);assert result['report']['mm']==5
         assert request('/api/thickness/mesh.bin?job='+job)[0]==200 and hashes(source)==before
         assert request('/api/thickness/result?job=old')[0]==404
-        # Original cannot be changed directly; normal copy workflow is required.
-        assert command('edit-operation',**dict(data,operation='thicken',rule=dict(rule,source_hash=before['mesh.ply'])))[0]==409
+        # A stale original selection cannot edit the prepared working copy.
+        assert command('edit-operation',**dict(data,name=source.name,operation='thicken',rule=dict(rule,source_hash=before['mesh.ply'])))[0]==409
         copy=source.with_name('edited-scan');edit_session.clone(source,copy,alignment.version(source))
-        assert command('open',name=copy.name)[0]==200
+        assert command('open',name=copy.name)[0]==200;finish()
         assert request('/api/thickness/mesh.bin?job='+job)[0]==409
         info=json.loads(request('/model/info.json')[1])
         assert command('edit-operation',name=copy.name,model_version=info['version'],operation='thicken',rule=dict(rule,source_hash=before['mesh.ply']))[0]==200

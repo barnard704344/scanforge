@@ -60,8 +60,7 @@ replacement and removal are undoable.
 Names store geometric volumes in the scan's coordinate system, not immutable
 lists of vertex IDs. Rebuilding a mesh can change the samples inside them. Brush
 erase stamps retain their order. Lasso regions retain their original projection.
-The definitions are stored in `regions.json`; they are foundations for later
-surface-fitting tools, not fitted CAD features or independently movable groups.
+The definitions are stored in `regions.json`; they support reusable cleanup selections.
 
 ## Local surface smoothing
 

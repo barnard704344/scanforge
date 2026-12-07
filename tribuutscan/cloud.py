@@ -455,7 +455,7 @@ def target_on_plane(xyz, pix, shape, n, c, seeds=None, at=None):
 
 def connected_piece(xyz, seeds, cell_mm=CLUSTER_CELL_MM):
     """Mask of the points connected (through cells of `cell_mm`) to any seed point (bool mask)."""
-    keys = pack(np.floor(xyz / cell_mm).astype(np.int64))
+    keys = pack(np.floor(xyz / cell_mm + 1e-5).astype(np.int64))
     cells, inv = np.unique(keys, return_inverse=True)
     piece = np.zeros(len(cells), bool)
     piece[inv[seeds]] = True
@@ -878,6 +878,8 @@ class Scanner:
         self.gpu_fused = 0  # frames fused into the GPU tracker's volume
         self.track_log = []  # per frame: (index, status, pose or None); for evaluation
         self.on_merge = None  # optional callback(index, world_xyz_mm, rgb, world_normals, pose)
+        self.alignment_policies = []
+        self.automatic = None
         self.remove_base = remove_base  # the saved/shown cloud leaves the base out (it is merged either way)
         self.cleanup = []
         self.crop = None  # the 3D page's crop box, {"axes", "lo", "hi"} (in_crop): the output keeps what is inside
@@ -1473,6 +1475,8 @@ class Scanner:
             CAMERA.set_mode(session.get("depth_mode") or CLOSE)
         sc = cls(session.get("preset", "small"), log=log, mode=session.get("mode", "still"),
                  remove_base=session.get("remove_base", True))
+        from . import alignment_masks
+        sc.alignment_policies = alignment_masks.load(directory)
         kf = load_npz(directory / "keyframes.npz")
         at = lambda name: kf[name + "_at"]
         for k, index in enumerate(kf["index"]):
@@ -1493,6 +1497,10 @@ class Scanner:
         sc.stats["depth_mode"] = session.get("depth_mode") or CLOSE
         sc.stats["camera"] = session.get("camera")
         sc.object_turns = sc.stats["object_turns"] = bool(session.get("object_turns", False))
+        from . import auto_cleanup
+        sc.automatic = auto_cleanup.load(directory)
+        if session.get("preparation"):
+            sc.stats["preparation"] = session["preparation"]
         sc.crop = session.get("crop")
         cleanup_file = directory / 'cleanup.json'
         if cleanup_file.exists():
@@ -1524,6 +1532,8 @@ class Scanner:
     @staticmethod
     def check_continue_camera(directory):
         """Refuse to mix camera calibrations or ranges in a continued scan."""
+        if (Path(directory) / "alignment-policies.npz").exists():
+            raise ValueError("capture a new source scan and add it in Align instead of continuing a combined scan")
         if (Path(directory) / ".editing.json").exists():
             raise ValueError("continue the original capture session, not an editing copy")
         session = json.loads((Path(directory) / "session.json").read_text())
@@ -2527,6 +2537,9 @@ class Scanner:
         inside the crop box when there is one, and (`connect`) only what is connected to the object's
         core, which drops floating leftovers."""
         scene, keep = self.scene, self.in_crop(xyz)
+        if self.automatic:
+            from . import auto_cleanup
+            keep &= auto_cleanup.keep(xyz, self.automatic) & auto_cleanup.base_keep(xyz, self.automatic, self.remove_base)
         if self.cleanup:
             from . import cleanup
             keep &= cleanup.keep(xyz, self.cleanup)
@@ -2536,7 +2549,11 @@ class Scanner:
             n, h = scene.plane[0], scene.height(xyz)
             r = np.linalg.norm(xyz - np.outer((xyz - scene.axis) @ n, n) - scene.axis, axis=1)
             floor = OBJECT_ABOVE_MM if self.remove_base else -PLANE_TOL_MM - scene.lifted_mm  # (kept: as voted)
-            keep &= (r <= scene.radius) & (h <= scene.top) & (h > floor)
+            above = h > floor
+            if self.remove_base and self.automatic:
+                from . import auto_cleanup
+                above |= auto_cleanup.protected_model_mask(xyz, self.automatic)
+            keep &= (r <= scene.radius) & (h <= scene.top) & above
             core = keep & (h > OBJECT_ABOVE_MM) & (r <= max(scene.radius - scene_margin(), scene.radius / 2))
         elif scene.ball is not None:
             centre, radius, _ = scene.ball
@@ -2583,6 +2600,9 @@ class Scanner:
         """What Optimise, continuing a scan and fusing it again need: per-frame tracking log and poses,
         labels, keyframes, marker map and the cloud's sums (track.csv, frame_poses.txt, labels.npz,
         keyframes.npz, markers.json, cloud_state.npz, merged.npz, scene.json)."""
+        if self.alignment_policies:
+            from . import alignment_masks
+            alignment_masks.save(directory, self.alignment_policies)
         if self.cleanup:
             (directory / 'cleanup.json').write_text(json.dumps(self.cleanup))
         else:

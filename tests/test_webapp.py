@@ -686,7 +686,8 @@ def test_saved_scan_can_open_without_scanner_but_not_during_capture_or_recording
         folder=frames.CAPTURES/'offline-scan'
         folder.mkdir();(folder/'cloud.ply').write_bytes(b'fixture')
         app.scan_state='disconnected';app.lost=True
-        dispatch(service,'open',name='offline-scan')
+        with patch.object(service, 'saved_job', return_value={'output':'copy-scan'}):
+            dispatch(service,'open',name='offline-scan')
         assert service.model.file.ply==folder/'cloud.ply'
         for phase in ('scanning','paused','saving'):
             app.scan_state=phase

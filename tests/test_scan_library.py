@@ -102,7 +102,9 @@ def test_library_api_pairing_freshness_busy_guard_and_open_restored_scan():
         assert command('library-rename',name=source.name,entry_revision=0,display_name='Test scan')[0]==200
         items=json.loads(request('/api/library')[1])['items'];assert items[0]['display_name']=='Test scan'
         assert command('library-trash',name=source.name,entry_revision=0)[0]==400
-        assert command('open',name=source.name)[0]==200
+        # Isolate catalogue behaviour; real preparation/reopen jobs have separate API tests.
+        with patch.object(service,'demo',True):
+            assert command('open',name=source.name)[0]==200
         assert json.loads(request('/model/info.json')[1])['display_name']=='Test scan'
         assert command('library-trash',name=source.name,entry_revision=1)[0]==200
         assert service.model.file is None and source.exists()
@@ -110,7 +112,9 @@ def test_library_api_pairing_freshness_busy_guard_and_open_restored_scan():
         assert command('open',name=source.name)[0]==400
         assert request('/api/library/thumbnail?scan=../../outside-scan')[0]==400
         assert command('library-restore',name=source.name,entry_revision=2)[0]==200
-        assert command('open',name=source.name)[0]==200
+        # Isolate catalogue behaviour; real preparation/reopen jobs have separate API tests.
+        with patch.object(service,'demo',True):
+            assert command('open',name=source.name)[0]==200
         assert hashes(source)==before
         service.processing=SimpleNamespace(poll=lambda:None)
         try:assert command('library-trash',name=source.name,entry_revision=3)[0]==409

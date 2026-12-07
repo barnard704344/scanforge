@@ -328,6 +328,11 @@ def join_pieces(scanner, log=print):
 def optimise(scanner, log=print):
     """Optimise a Scanner's keyframes and merge its cloud again with the corrected poses (its pieces joined
     first, join_pieces)."""
+    if scanner.alignment_policies:
+        raise ValueError('This scan preserves approved source alignment and cleanup. Change its placement in Align instead.')
+    from . import auto_cleanup
+    if auto_cleanup.fixed(scanner.automatic):
+        raise ValueError('Undo automatic cleanup before optimising poses, then prepare the result again')
     scanner.flush()
     pieces_report = join_pieces(scanner, log) if len(getattr(scanner, "pieces", ())) > 1 else None
     if hasattr(scanner, "settle_base"):  # (a scan saved before the base was lifted at Stop gets it here: no-op after)
@@ -377,10 +382,10 @@ def make_mesh(scanner, directory, depth=9):
     density = np.asarray(density)
     mesh.remove_vertices_by_mask(density < np.quantile(density, 0.05))
     mesh = mesh.crop(pcd.get_axis_aligned_bounding_box().scale(1.05, pcd.get_center()))
-    if scanner.cleanup:
-        from . import cleanup
+    if scanner.cleanup or scanner.automatic:
+        from . import cleanup, auto_cleanup
         world = np.asarray(mesh.vertices) @ cl.FLIP.T * 1000
-        mesh.remove_vertices_by_mask(~cleanup.keep(world, scanner.cleanup))
+        mesh.remove_vertices_by_mask(~(cleanup.keep(world, scanner.cleanup) & auto_cleanup.keep(world, scanner.automatic) & auto_cleanup.base_keep(world, scanner.automatic, scanner.remove_base)))
     mesh.compute_vertex_normals()
     if not len(mesh.triangles):
         return 0
@@ -413,11 +418,11 @@ def process(scanner, directory, action, log=print, box=None):
         scanner.preset = action
         _, kept = scanner.save(directory)
         return f"merged again at {cl.PRESETS_MM[action]} mm: {kept:,} points"
-    if action == "mesh":
+    if action in ("mesh", "mesh-surface"):
         from . import fusion
         try:
             voxel_mm = min(fusion.VOXEL_MM, cl.PRESETS_MM[scanner.preset])
-            report = fusion.make_mesh(directory, log=log, scanner=scanner, voxel_mm=voxel_mm)
+            report = fusion.make_mesh(directory, log=log, scanner=scanner, voxel_mm=voxel_mm, close=action != "mesh-surface")
         except (ValueError, FileNotFoundError) as e:  # no recordings noted or kept, or another camera
             count = make_mesh(scanner, directory)
             if count:

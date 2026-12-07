@@ -1,6 +1,6 @@
 # Saved-workspace roadmap
 
-Priorities as of 23 November 2026. Items are proposed unless marked implemented;
+Priorities updated 7 December 2026. Items are proposed unless marked implemented;
 this is not a release schedule. Current behaviour is documented in the
 [saved-workspace guide](saved-workspace.md) and [build status](build-status.md).
 
@@ -44,8 +44,11 @@ fit residuals and clear indication of which points support each fit.
 Brush selection with erasing, plane/box/cylinder sample cuts, reusable named
 regions and local mesh smoothing are implemented with editing-copy Undo/Redo;
 see [local cleanup](local-cleanup.md). Previewed floating-island removal is also
-available; see [mesh cleanup](mesh-cleanup.md). Next: live background masking
-before tracking/fusion, true solid Boolean cuts, hole filling and mesh reduction. Preserve original sessions,
+available. Automatic working-copy preparation, uncertain-base review, bounded
+small-hole repair and boundary-preserving reduction with sampled deviation checks
+are also implemented; see [saved workspace](saved-workspace.md) and
+[mesh cleanup](mesh-cleanup.md). Next: live background masking
+before tracking/fusion, true solid Boolean cuts and repair of larger missing surfaces. Preserve original sessions,
 editing-copy history and the distinction between measured and reconstructed
 surfaces. Mesh reduction should report geometric deviation, not just triangle count.
 
@@ -54,8 +57,10 @@ surfaces. Mesh reduction should report geometric deviation, not just triangle co
 Local surface refinement is now available after direct move/rotate or landmark
 alignment, with an optional overlap box, sampled fit report and one-step undo.
 See the [alignment guide](alignment.md#refine-the-overlapping-surfaces) for its
-limits. Next, validate partial real scans and difficult/repeated surfaces before
-extending its automatic registration behaviour.
+limits. Automatic global registration and opposite-face rim alignment are also
+implemented, with source cleanup policies retained through combined-session fusion.
+Next, validate partial real scans, estimated seam thickness and difficult/repeated
+surfaces against measured references.
 
 ## 4. Compare with a reference
 
@@ -73,7 +78,5 @@ state with the session, and provide portable project packaging that accounts for
 raw-recording dependencies.
 [Surface STL export](cad-handoff.md) supports external CAD workflows. Importing
 CAD projects/STEP into the library and multi-patch/whole-part reverse engineering remain later work.
-Single-region plane and cubic B-spline fitting, error inspection and optional smooth
-thickened STEP are now implemented; see [surface fitting](surface-fitting.md).
 Closed thickened cutting shells with STL and optional FreeCAD faceted STEP export
 are now available; see [cutting shells](cutting-shell.md).

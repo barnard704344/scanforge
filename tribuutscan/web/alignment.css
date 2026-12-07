@@ -4,3 +4,4 @@ body.embedded header{display:none}body.embedded main{height:100dvh}body.embedded
 
 .transform-tools button[aria-pressed=true]{background:#204336;border-color:var(--accent);color:var(--accent)}#transform-hint{min-height:3em}
 #overlap-overlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}#overlap-box{fill:#73dbb020;stroke:#73dbb0;stroke-width:2;stroke-dasharray:6 4}#refine-report{font-variant-numeric:tabular-nums}
+#alignment-modes{margin-bottom:12px}#auto-align{background:var(--accent);color:#09251c}#auto-report{font-variant-numeric:tabular-nums}#inspect-controls{margin-top:16px;padding-top:12px;border-top:1px solid var(--line)}

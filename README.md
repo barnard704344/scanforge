@@ -21,11 +21,11 @@ claims and upstream development notes are not instructions for the current UI.
 | Inspect, clean up, mesh and export saved scans | [Saved workspace](docs/saved-workspace.md) |
 | Inspect, exclude and manually realign accepted frame ranges | [Frame editor](docs/frame-editor.md) |
 | Paint selections, cut regions and smooth locally | [Local cleanup](docs/local-cleanup.md) |
+| Inspect mesh defects, repair small holes and simplify with protected boundaries | [Mesh finishing](docs/mesh-cleanup.md#scanned-surface-printable-solid-and-meshlab-tools) |
 | Preview and remove floating surface components | [Mesh cleanup](docs/mesh-cleanup.md) |
-| Fit selected scan regions into smooth CAD surfaces and solids | [Surface fitting](docs/surface-fitting.md) |
 | Thicken an open scan into an STL/STEP cutting tool | [Cutting shells](docs/cutting-shell.md) |
 | Download a surface in millimetres for CAD | [STL export](docs/cad-handoff.md) |
-| Manually align two saved free-object scans | [Saved-scan alignment](docs/alignment.md) |
+| Automatically or manually align saved scans | [Saved-scan alignment](docs/alignment.md) |
 | Understand recovery and test loss/reacquisition | [Tracking recovery](docs/tracking-recovery.md) |
 | Fix connection, depth, tracking or startup problems | [Troubleshooting](docs/troubleshooting.md) |
 | Understand the scanner, calibration, GPU pipeline and output files | [Technical reference](docs/technical-reference.md) |
@@ -43,8 +43,14 @@ Python 3.11+. Use the same system interpreter when creating the worker environme
 git clone https://github.com/barnard704344/tribuutscan.git
 cd tribuutscan
 uv sync --all-extras
+python3 tools/install-shortcuts.py
 ./tribuutscan-viewer.sh
 ```
+
+The optional shortcut installer adds application-menu and desktop entries for this
+local checkout. It launches the application code on this machine. After pulling
+updates on another Linux host, follow [updating a local installation](docs/user-guide.md#updating-a-local-installation)
+to refresh dependencies and shortcuts there.
 
 The shell launcher uses system `python3`, which must have NumPy installed. If that
 interpreter does not have NumPy, run the web host directly with the environment:
@@ -108,8 +114,8 @@ forward this port directly onto the internet.
 - **Files → Open Scan Library** provides thumbnails, display names, search,
   related versions, storage details and reversible Bin. **Open scan → Align**
   loads the opened scan as the blue reference.
-  Choose a second scan, then drag the amber scan with **Move scan / Rotate scan**,
-  or fit matching points. **Refine alignment** proposes a small surface fit, with
+  Choose a second scan and use **Auto align scans** for global matching, or choose
+  **Manual** to drag the amber scan or fit matching points. **Refine alignment** proposes a small surface fit, with
   optional overlap selection and one-step undo. Saving creates a new full session. See
   the [first-release limits](docs/alignment.md#first-release-limits) before using it.
 

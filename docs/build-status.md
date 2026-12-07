@@ -1,7 +1,54 @@
 # Build status
 
-Documentation checkpoint: 1 December 2026. This describes implementation and
+Documentation checkpoint: 7 December 2026. This describes implementation and
 known validation gaps, not a hardware certification or release guarantee.
+
+## Source and documentation audit — 7 December 2026
+
+The audit found the active `main` checkout at `7f01b22` matching GitHub, with
+65 pending source, test, dependency, licence and documentation paths. Other named
+Tribuutscan checkouts were older and clean. The pending implementation includes:
+
+- Automatic global registration and opposite-face rim/profile alignment, preview
+  alternatives and reload restoration; owned recursive source cleanup masks keep
+  cropped/base/region decisions intact when aligned raw frames are fused again.
+- Automatic working-copy preparation on library opening, reusable copies tied to
+  source versions, measured support/platform removal, small-fragment filtering,
+  before/restore controls and area-by-area uncertain-base review. Preparation is
+  retained through rebuilds and editing history without altering source recordings.
+- Separate measured-surface generation and printable closing, plus optional
+  PyMeshLab defect inspection, bounded hole repair, boundary-preserving reduction,
+  source-bound previews, stale-result guards and exact-preview apply/Undo/Redo.
+- Saved display restoration, base/crop persistence fixes and source-policy guards
+  on combined-session optimisation, frame placement and capture continuation.
+- Removal of the former analytic/B-spline surface-fitting modules, UI, API and
+  exports. Its earlier implementation remains recorded below and in Git history;
+  faceted cutting-shell STEP support remains available.
+- Pinned optional PyMeshLab dependencies, its licence notices and a reproducible
+  pinned OpenGR build script. Generated builds and environments remain local.
+
+The audit updates the user/developer guides, source map, saved controls, output-file
+reference and roadmap to match those changes. Detail 0.25 mm output was already
+recorded in the 29 November checkpoint and user guide; it is point/voxel spacing,
+not a sensor-accuracy claim.
+
+`tools/install-shortcuts.py` installs this checkout's executable desktop and menu
+entries on each Linux host. It starts the full local application, not a remote
+scanner redirect. The update guide records `git pull --ff-only`, dependency sync
+and shortcut installation on each machine. No scans, credentials, local launcher
+paths or generated binaries are included in the source commit.
+
+Validation on the audited source: `.venv/bin/python tests/run_checks.py` passed
+428 checks across all 53 Python modules; all 12 `tests/*.mjs` suites passed.
+The suite exercised native mesh processing and FreeCAD STEP generation as well
+as fusion/tracking paths, subject to the adapter-dependent skips described in the
+development guide. Both worker and shell-launcher `--help` checks passed. The
+desktop/menu entries passed `desktop-file-validate`; a second temporary checkout
+with spaces in its path passed repeated/menu-only shortcut installation. Local
+documentation file links and `git diff --check` passed. The declared optional
+mesh dependency agrees with the lockfile. The `uv` executable was unavailable in
+the audit shell, so a fresh locked environment sync was not performed. No fresh
+physical scanner or dimensional-accuracy acceptance is claimed by this audit.
 
 ### Open3D hybrid RGB-D motion assistance — 1 December 2026
 
@@ -788,9 +835,14 @@ quality remains unvalidated. See [cutting shells](cutting-shell.md) for topology
 detail, fitting-error and CAD-kernel limits.
 
 
-## Single-patch smooth CAD fitting — 24 November 2026
 
-Brush/lasso and named regions can now drive analytic plane or cubic B-spline
+## Single-patch smooth CAD fitting — historical, retired 6 December 2026
+
+This section records the former implementation; its modules, browser controls,
+API and exports have since been removed. Existing fitted files are not served by
+the current UI; legacy artifact names remain in export retirement for cleanup.
+
+Brush/lasso and named regions previously supported analytic plane or cubic B-spline
 fitting of saved point-cloud data. A bounded regularised robust solve, held-out
 height residuals and blue/green/red sample colours support inspection before
 saving. The convex selection envelope trims the CAD face. Optional normal offset
@@ -809,7 +861,7 @@ This is independently implemented single-patch reconstruction. Height residuals
 are not shortest CAD distance or scanner accuracy, and a convex boundary can
 bridge unscanned gaps. Multi-patch networks, automatic layout and whole-part
 reconstruction remain open. Real-scanner fit quality is unvalidated. See
-[surface fitting](surface-fitting.md).
+the implementation at the preceding Git revision.
 
 
 ## CAD-style saved control panel — 24 November 2026
@@ -817,7 +869,7 @@ reconstruction remain open. Real-scanner fit quality is unvalidated. See
 The saved workspace now has labelled SVG tool palettes, one active property
 inspector and a fixed task-action dock. The stacked disclosures have been removed.
 Brush/lasso, cut, crop/base, smoothing, islands, named regions and restore are
-individual Cleanup tools; mesh generation, fitting, thickness and reprocessing
+individual Cleanup tools; mesh generation, thickness and reprocessing
 are individual Mesh tools. Available exports are grouped by output type, with
 separate-copy creation moved into Export. The original command elements/handlers
 remain in use; no geometry or capture algorithm was changed for this redesign.
@@ -825,7 +877,7 @@ remain in use; no geometry or capture algorithm was changed for this redesign.
 Synthetic browser checks passed all 14 inspectors, pressed/active state, persistent
 footer actions, selection retention and orbit after painting, cut/delete/Undo,
 Frames/Align embedding, export filtering and 1920×1080 / 1366×768 / 390×844 layouts.
-The fitted-surface and thickened-shell save/export/Undo/Redo flows also passed in
+The thickened-shell save/export/Undo/Redo flows also passed in
 the redesigned panel. Seven existing JavaScript handler suites passed. The 35
 web-host/model-pane checks passed; CAD geometry validation remains as recorded
 above. Screenshots contain synthetic geometry only. See the
@@ -837,7 +889,59 @@ above. Screenshots contain synthetic geometry only. See the
 The CAD-style panel passed 35 web-host/model-pane checks and seven existing
 JavaScript tool-handler suites. Headless browser checks exercised every one of
 its 14 inspectors, shared action-button relocation, brush-to-smoothing selection
-retention and orbit, cut and crop apply/Undo, fitted STEP and cutting-shell
+retention and orbit, cut and crop apply/Undo and cutting-shell
 preview/save/export/Undo, available-file filtering, and Frames/Align overlays.
 1920×1080, 1366×768 and 390×844 layouts were inspected. Documentation screenshots
 use synthetic geometry. The new assets are served by the running paired host.
+
+## Automatic saved-scan alignment · 6 December 2026
+
+Align now defaults to Auto, with Manual available for dragging, landmarks, nudges
+and local refinement. Open3D FPFH/RANSAC and the locally built OpenGR Super4PCS
+provide global candidates, followed by robust ICP. Results are undoable previews;
+Save aligned copy remains explicit. Cleaned tabletop sessions are accepted, with
+owned per-source cleanup policies applied to accepted points and raw depth on
+subsequent fusion. Combined sessions retain those policies through nested alignment.
+
+Validation: 20 alignment/registration/policy checks, 72 wider optimise/frame/API/
+cleanup checks and five targeted fusion checks passed. Simulated-host UI checks
+exercise Auto/Manual switching, preview Undo/Redo, failed jobs and stale results.
+OpenGR's actual native executable is included in adapter testing. A read-only
+known-transform trial on two subsets of the latest cleaned part scan detected
+similarly scoring orientations and correctly requested manual landmarks; no scan
+files were changed. This does not establish physical alignment accuracy, and
+repeated/symmetric shapes still require inspection and sometimes manual input.
+See [alignment](alignment.md) for workflow, build instructions and limitations.
+
+### Opposite-face alignment correction
+
+Thin-part Auto alignment now tests the outer rim, inner opening and opposing relief
+before general surface matching. It flips the moving face and estimates the seam
+from measured rim samples, preserving the separation between the broad faces.
+Repeated outline directions are offered through Other orientation instead of
+rejecting the entire opposite-face preview. Page reload restores the last Auto
+preview only while its source versions match.
+
+Three new geometry checks cover a known-pose curved shell, same-face/flat/scale
+rejection and missing-rim rejection. Alignment/profile regression checks and
+simulated-host preview/alternative/restore/Undo checks pass. The latest actual
+cleaned pair now produces an opposite-face proposal with roughly 0.90 mm outline
+RMS and 0.42 mm rim RMS, without changing either saved working copy or original.
+The seam is a geometry-based estimate; inspect it before saving.
+
+## MeshLab finishing tools
+
+Surface generation and printable closing now have separate saved-workspace actions.
+The latter uses the existing surface instead of replaying depth frames. Inspect /
+repair adds a topology overlay, physically bounded hole-repair proposals and
+boundary-preserving reduction with sampled deviation rejection. Preview commits
+are source-bound, transactional and undoable; original points remain intact.
+The optional PyMeshLab backend and its licence notices are included.
+
+Validation includes actual native MeshLab processing, protected large/small openings,
+measured-vertex preservation, prior-repair tagging, stale/invalid proposals, API
+pairing/busy guards, exact-preview commit/Undo/Redo, separate solid generation and
+simulated-host 3D viewer previews with stale-response/disposal checks. On a temporary
+copy of the earlier 1.32-million-triangle part surface, bounded repair filled 107
+small loops with 335 triangles while preserving the measured vertices and larger
+boundaries. No actual scan was repaired or simplified during implementation.

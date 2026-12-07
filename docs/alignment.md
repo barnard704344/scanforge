@@ -10,12 +10,76 @@ You can use it without the scanner connected, with the scanning environment inst
 
 ## First-release limits
 
-Saving currently requires two **uncropped, single-piece Head / free object**
-sessions with the same saved camera calibration fingerprint and depth range.
-Keep `session.json`, keyframes, merged-frame data and scene data with each scan.
-Keep the referenced raw recordings for later meshing. A bare PLY is not a full
-processable session. Cropped scans, lasso-cleaned sessions, tabletop sessions and multi-piece sessions
-are rejected for now, rather than merging their incompatible masks or scene regions.
+Automatic and manual previews accept saved visible point clouds, including tabletop,
+cropped and cleaned scans. Saving a combined session requires both scans' saved
+session, keyframes, merged-frame data and scene data, with the same camera
+calibration fingerprint and depth range. Join unfinished capture pieces first.
+Keep referenced raw recordings for later meshing; a bare PLY cannot supply those frames.
+
+## Automatic alignment
+
+1. Open **Align**, choose the second scan, leave **Auto** selected and press
+   **Auto align scans**. The blue reference stays fixed. No initial manual placement
+   is required. Capture and other processing must be idle.
+2. Thin parts with a clear outer rim and opening are checked for **opposite faces**
+   first. The matcher tests flipped outlines and opposing surface relief, aligns
+   the rim and opening, then uses the observed rim to locate the join in depth.
+   It keeps the broad top/bottom surfaces separate. For other shared surfaces,
+   Open3D FPFH/RANSAC and OpenGR Super4PCS supply global poses, followed by robust
+   point-to-plane ICP. Scale stays fixed; scans must depict the same object.
+3. Inspect the amber/blue overlay from several angles. Opposite-face proposals
+   report outline and rim fit; **Other orientation** cycles similarly fitting
+   directions when the outline repeats. Surface proposals report sampled
+   surface distance and moving/reference overlap within the matching cutoff.
+   Those are fit diagnostics, not dimensional accuracy measurements. **Undo**
+   restores the prior preview; **Redo** reapplies the proposal.
+4. Choose **Manual** to adjust the proposal with dragging, corresponding points,
+   numeric nudges or local refinement. Switching modes preserves the placement.
+   **Save aligned copy** creates the approved combined session.
+
+Automatic matching options let you choose the shared-surface engine and expected overlap
+(default 40%, range 20–95%). Automatic mode falls back to Open3D if OpenGR is
+missing or fails. Explicit OpenGR surface search reports that failure. The
+opposite-face detector runs before either shared-surface engine. For general
+surface registration, weak overlap, unconstrained geometry and similarly scoring
+distinct placements are rejected;
+use distinctive matching points in Manual. Repeated/symmetric geometry can still
+produce misleading fits, so inspect every proposal. Failure leaves placement unchanged.
+
+Opposite-face detection samples up to 120,000 points per scan and uses labelled
+outer/inner contours with a bounded rotation search. It requires corresponding
+closed outlines, inverse relief and a consistent rim. It checks for face crossings;
+it does not fill gaps or invent a mesh. Rim-based separation is an estimate: two
+open faces alone do not establish true material thickness. Inspect the joint,
+especially where the rim is incomplete. Flat featureless faces may still need
+manual placement or another capture that includes the side wall.
+
+The last successful Auto preview, including its scan pair, is restored after page
+reload only when both saved source versions still match. Manual adjustments,
+Undo and loading another pair clear the alternative-orientation selector.
+
+For general surface registration, the worker samples up to 30,000 points per scan,
+uses adaptive voxel spacing and
+at most 6,000 points for global features. RANSAC uses two bounded 40,000-iteration
+searches. Super4PCS samples 200 points, has a ten-second search budget and an
+18-second external timeout. ICP runs in bounded batches. Sources are checked
+before and after work; stale results are rejected. No source files are changed.
+
+### Install OpenGR
+
+The current checkout has OpenGR built. For a fresh installation with Git, CMake
+and a C++ compiler, run `bash tools/build-opengr.sh`. The script pins upstream
+revision `abfe0f4d222bc5905e2c7eb6d53363c981cfef39`, fetches its dependency
+submodules and builds only Super4PCS under ignored `build/opengr/`.
+Tribuutscan discovers that binary, a `Super4PCS` executable on PATH, or the executable
+specified by `TRIBUUTSCAN_SUPER4PCS`. Open3D is already part of the scanning environment.
+
+References: [Open3D global registration](https://www.open3d.org/docs/release/tutorial/pipelines/global_registration.html),
+[OpenGR usage](https://storm-irit.github.io/OpenGR/a00012.html),
+[OpenGR source and Apache-2.0 license](https://github.com/STORM-IRIT/OpenGR).
+Open3D is MIT licensed. The adapter calls the upstream libraries/executable;
+it does not vendor their implementation. Preserve upstream and dependency
+license notices when redistributing a built executable.
 
 ## Align and inspect
 
@@ -23,7 +87,7 @@ are rejected for now, rather than merging their incompatible masks or scene regi
    second scan under **Add a second scan**; its amber preview loads automatically.
    **Reload previews** is available if a source changes or a load needs retrying. Preview downloads are limited to 200,000
    points per scan; saving uses the full saved frame data.
-2. Choose **Move scan** and drag the amber scan to reposition it across the
+2. Choose **Manual**, then **Move scan** and drag the amber scan to reposition it across the
    current view. Choose **Rotate scan** and drag it to turn it around its centre.
    An amber outline identifies the moving scan. The blue reference stays fixed.
    Release to apply one undoable adjustment; **Escape** cancels the current drag.
@@ -87,7 +151,7 @@ previous placement unchanged. At least 100 selected points per scan and 20%
 moving-point overlap are required; these are acceptance guards, not quality
 certification. Similar or repeated shapes can still produce misleading fits.
 
-The existing saved-session restrictions above also apply to refinement. Source
+Refinement uses the visible cleaned point clouds; saving has the full-session requirements above. Source
 files and source versions are checked before and after processing. No source
 scan is modified, and refinement does not run trajectory optimisation.
 
@@ -99,9 +163,15 @@ a new `*-aligned-*-scan` directory. Both original sessions remain unchanged.
 The saved result retains transformed frame poses, masks, keyframes and references
 to source recordings, rather than exporting only the displayed point cloud.
 An `alignment.json` file records the source names, transform and source versions.
+Each source's crop, base and cleanup decisions are baked into the combined accepted
+frame samples. An owned `alignment-policies.npz` snapshot also filters raw depth
+before subsequent fusion, so remeshing cannot restore the discarded base or debris.
+Further combinations retain these policies recursively. The combined session uses
+free-object coordinates; each source's support/cleanup remains in its original frame.
 
 Saving does not run pose optimisation: that could alter the alignment you just
-approved. It also does not claim that the scans overlap sufficiently. If a source
+approved. Combined sessions block trajectory optimisation, frame placement edits
+and capture continuation; edit or capture a source, then add it through Align. It also does not claim that the scans overlap sufficiently. If a source
 changed since loading, reload it before saving. A failed job does not publish a
 partially written result.
 
@@ -110,8 +180,8 @@ workspace provides cleanup, mesh generation and exports. Choose **Mesh → Gener
 when ready; source recordings and compatible calibration must still be available.
 
 After alignment, use the [Cleanup tab](saved-workspace.md#cleanup) for lasso deletion
-and crop/base cleanup on an editable copy. Align and optimise before applying
-world-space deletion rules. Local surface refinement, brush/primitive selections,
+and crop cleanup on an editable copy. Existing source cleanup stays preserved;
+combined-session base controls do not restore source geometry removed before alignment. Local surface refinement, brush/primitive selections,
 local smoothing and previewed island removal are available; see
 [local cleanup](local-cleanup.md). Automatic general mesh repair remains future work.
 
@@ -120,3 +190,19 @@ Validation includes synthetic sessions and an initial real head-scan trial on
 scan were recovered, and refinement/preview undo/redo were exercised with two
 independent saved head captures. This is limited implementation evidence, not a
 scanner-accuracy test; inspect each new alignment and see [build status](build-status.md).
+
+Automatic registration validation covers synthetic large rotations/translations,
+partial overlap with noise, planar rejection, OpenGR native PLY/matrix interoperability,
+missing-engine fallback, worker authentication/stale/busy guards, preview Undo/Redo,
+and cleaned tabletop plus nested-session preservation. UI handlers are exercised
+with a simulated host and real Three.js transforms; these checks do not constitute
+a physical scan accuracy test.
+
+Opposite-face validation includes a synthetic curved shell with a keyed opening,
+large capture rotation and known separation, plus same-face/flat/missing-rim/scale
+rejection. On the latest real cleaned pair, the new rim path detected a near-180°
+normal reversal and produced a preview (approximately 0.90 mm outline RMS and
+0.42 mm rim RMS). These are fit diagnostics, not physical measurement accuracy.
+The previous generic ICP path rejected that pair as planar; it is now handled by
+the specialised rim path. Working copies and original scan files were fingerprinted
+to verify the preview left them unchanged.

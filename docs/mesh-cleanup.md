@@ -52,3 +52,43 @@ Automated and synthetic browser checks cover disconnected components, largest-pa
 protection, preview cancellation, automatic copying, colour/source preservation,
 stale/busy guards and persistent Undo/Redo. They do not establish the right
 threshold for every real scan or a performance guarantee on very large meshes.
+
+## Scanned surface, printable solid and MeshLab tools
+
+**Mesh → Build mesh → Generate surface** fuses the recorded depth into the measured
+surface without automatically closing missing geometry. Its STL remains open where
+capture is missing. **Make solid** runs closing on the existing surface; it does not
+repeat raw-frame fusion and does not overwrite the scanned surface. The resulting
+solid is displayed separately and the printable STL is updated. Closing remains a
+reconstruction of missing geometry, not recovered measurements.
+
+**Mesh → Inspect / repair** provides three source-bound operations:
+
+- **Inspect boundaries and defects:** orange open edges and red non-manifold
+  connections, plus component and defect counts. Magenta identifies prior repair
+  triangles while their provenance still matches the surface. This is a topology
+  inspection; it does not certify self-intersection freedom or measurement accuracy.
+- **Repair small holes:** choose a maximum hole size in millimetres. Only closed
+  boundary loops under the conservative size limit qualify; the largest boundary
+  stays protected. Measured vertices and original faces stay fixed. Previewed new
+  triangles are marked magenta. Intentional small holes may qualify, so inspect
+  before Apply. Incomplete/branched boundaries are skipped. This does not recreate
+  a missing circular wall or sharpen an unobserved lip.
+- **Simplify:** choose target triangles and maximum sampled deviation in millimetres.
+  Boundary, normal and topology preservation are enabled. The proposal is rejected
+  if sampled distance exceeds the limit or the original boundaries move beyond
+  numerical tolerance. Checks include vertices and face centroids in both directions,
+  plus all original boundary vertices. Sampling is not a guarantee for every point.
+
+Preview is read-only. Apply creates/reuses the editing copy and commits the exact
+preview, with Undo/Redo. A changed source, replaced preview or mismatched job is
+rejected. Repair/reduction retire dependent printable/shell exports; they create a
+surface STL, and Make solid can build a new printable result. Source points and
+recordings are unchanged. Leaving the inspector or changing its settings clears
+its preview. The quality display always refers to the scanned surface.
+
+Install with `pip install -e '.[scan,gpu,mesh-tools]'` or `uv sync --all-extras`.
+PyMeshLab 2025.7.post1 is pinned and loaded in workers; the scanner remains usable
+without the optional dependency, and missing-backend errors are reported. See
+[third-party notices](../third_party/NOTICES.txt) for the GPL-licensed dependency.
+RIMLS reconstruction is still an experiment and is not a production option.

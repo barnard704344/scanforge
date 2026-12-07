@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+const html=fs.readFileSync(new URL('../tribuutscan/web/index.html',import.meta.url),'utf8');
+const source=html.slice(html.indexOf('let displayScan = null;'),html.indexOf('async function poll()'));
+const elements={show:{value:'cloud'},mode:{value:'rgb'}},storage=new Map();
+const context={$:id=>elements[id],shapes:{mesh:{},solid:{},thickened:{}},lastInfo:null,localStorage:{getItem:key=>storage.get(key)||null,setItem:(key,value)=>storage.set(key,value)}};
+vm.createContext(context);vm.runInContext(source,context);
+context.restoreDisplay({name:'a-scan',mesh:'v1'});assert.equal(elements.show.value,'mesh','Existing mesh is shown on reopening');
+context.lastInfo={name:'a-scan'};elements.show.value='solid';elements.mode.value='blue';context.rememberDisplay();
+context.restoreDisplay({name:'b-scan'});assert.equal(elements.show.value,'cloud');
+context.restoreDisplay({name:'a-scan',mesh:'v1',solid:'s1'});assert.equal(elements.show.value,'solid');assert.equal(elements.mode.value,'blue');
+elements.show.value='cloud';context.rememberDisplay();context.restoreDisplay({name:'b-scan'});context.restoreDisplay({name:'a-scan',mesh:'v1'});assert.equal(elements.show.value,'cloud','Explicit point-cloud choice is kept');
+context.restoreDisplay({name:'edit-scan',editing:{source:'a-scan'},mesh:'v1'});assert.equal(elements.show.value,'cloud','Creating an editing copy preserves the current display');
+storage.set('tribuutscan.display.stale-scan',JSON.stringify({shape:'solid',colour:'green'}));context.restoreDisplay({name:'stale-scan',mesh:'m2'});assert.equal(elements.show.value,'mesh');assert.equal(elements.mode.value,'green');
+storage.set('tribuutscan.display.bad-scan','broken');context.restoreDisplay({name:'bad-scan',mesh:'m3'});assert.equal(elements.show.value,'mesh');
+context.localStorage.getItem=()=>{throw Error('Storage disabled');};context.restoreDisplay({name:'private-scan',mesh:'m4'});assert.equal(elements.show.value,'mesh');
+console.log('Saved mesh defaults, explicit shape/colour restoration, editing-copy continuity and unavailable storage checks passed');

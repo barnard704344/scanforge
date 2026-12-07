@@ -128,7 +128,8 @@ controls are used, with no phone app or scanner driver required.
 ## Saved-scan alignment
 
 **Files → Open Scan Library → Open scan → Align** opens the two-scan alignment tools inside the saved workspace.
-It offers coloured overlays, corresponding-point fitting, numeric move/rotate
+**Auto** finds a global rigid match with Open3D/OpenGR and refines it as an undoable
+preview. **Manual** offers coloured overlays, corresponding-point fitting, numeric move/rotate
 nudges and transform undo/redo. The opened scan loads as the blue reference;
 choosing a second scan loads its amber preview automatically. **Move scan** and
 **Rotate scan** let you drag the amber scan directly; **Orbit view** moves the
@@ -182,10 +183,6 @@ for the editing-copy workflow and mesh/export limitations.
 STL and optional faceted STEP downloads appear in Export; see
 [cutting shells](cutting-shell.md).
 
-**Cleanup → Fit CAD surface to selection** opens **Mesh → Fit CAD surface** with
-the selected brush/lasso region. Plane/B-spline preview, sampled error colours,
-optional smooth thickening, saved-setting editing and STEP export share the
-saved workspace; see [surface fitting](surface-fitting.md).
 
 
 ## CAD-style saved controls

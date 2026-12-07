@@ -12,6 +12,49 @@ recording links remain stable when a name changes.
 
 *All screenshots here use synthetic sessions, not private scanner data.*
 
+## Automatic preparation on opening
+
+Opening a scan from the library prepares a working copy on the host, then opens
+that result. Reopening an unchanged original reuses its latest automatic working
+copy, including manual edits and Undo state. An existing editing copy is prepared
+only once. The original capture and raw recordings are preserved. Demo browsing
+does not run preparation.
+
+Preparation removes the confirmed support base and small detached point-cloud
+fragments. It uses the capture's saved support plane. For a saved table-supported scan, it can also recognise a broad, nearly circular platform above that plane
+when a smaller raised subject is clearly inside it. Unsupported or ambiguous
+base guesses are left unchanged. Base removal follows measured surfaces rather than deleting everything in a
+fixed height band. Elevated model surfaces seed a connected model region; colour
+helps distinguish low flanges from the support when the colour evidence separates
+them. Low material with conflicting evidence is retained. **Review uncertain base**
+opens an area-by-area review. Only the selected uncertain area is highlighted
+in pink; use **Previous**, **Next**, the area list, or **Focus area** to inspect it.
+**Keep as model** resolves that area without changing geometry or exports.
+**Remove as base** removes exactly the highlighted samples, filters the current
+surface and retires outdated solid exports. The decision persists through mesh
+rebuilds. **Keep all remaining areas** explicitly accepts all currently visible
+pending areas without deleting anything. Each choice is saved with Undo/Redo,
+and review advances to the next pending area. **Close review** returns to normal
+editing; use the brush for a finer selection. Similar-coloured contact areas can
+require manual review. Older height-cut working copies are upgraded on opening,
+as one undoable edit. No smoothing or hole filling runs automatically. Larger detached pieces and long thin pieces remain for review.
+
+The **Scan preparation** strip reports the result and provides **Show before**
+(a read-only point-cloud comparison), **Undo cleanup**, and **Restore base**.
+After undoing, **Run cleanup** explicitly prepares the current geometry again.
+Undo cleanup keeps subsequent lasso regions and crop settings; regular Undo/Redo
+also restores preparation and any previous mesh exports. Restoring geometry
+requires a fresh mesh before mesh export. Reopening does not silently reapply
+cleanup after Undo.
+
+Small-fragment removal is retained as a spatial policy during point-cloud and
+mesh rebuilds, including rough-mesh fallback. Existing surfaces are filtered
+without resampling; outdated solid exports are retired when geometry changes.
+Undo automatic cleanup before changing frame placement, optimising poses or
+aligning scans, because those operations can move geometry relative to the saved
+fragment policy. The preparation result and before view belong to the working
+copy, so keep that folder together with its referenced recordings.
+
 ## View
 
 Inspect the point cloud, generated mesh or printable solid. Drag to orbit,
@@ -38,8 +81,9 @@ can be pose-only; untracked frames cannot be recovered automatically here. See
 
 The **Align** tab hosts the existing two-scan alignment tools inside the workspace,
 automatically loading the current result as reference. Choose a second scan to
-load its preview automatically, then adjust position/rotation or optionally pick
-matching landmarks. Save a new aligned session and open its result to return to
+load its preview, then use **Auto align scans** or switch to **Manual** for
+position/rotation and matching landmarks. Inspect the preview before saving a new
+aligned session, then open its result to return to
 this workspace. Switching tabs preserves the loaded pair for the same opened scan.
 
 For quick manual alignment, choose **Move scan** or **Rotate scan** and drag the
@@ -53,8 +97,10 @@ sampled fit report, then Undo/Redo or save it. Failed fits leave the placement
 unchanged. See the [refinement walkthrough](alignment.md#refine-the-overlapping-surfaces)
 for selection, cutoff settings and limits.
 
-See [alignment](alignment.md) for restrictions. Align uncropped, single-piece
-free-object scans with matching range and calibration **before** lasso cleanup.
+See [alignment](alignment.md) for restrictions. Cleaned/tabletop sources are
+supported and their cleanup policies are preserved through later fusion. Undo
+automatic preparation before alignment. Saving requires full single-piece source
+sessions with matching range and calibration; a bare PLY is insufficient.
 
 ## Editing copies and history
 
@@ -145,20 +191,20 @@ This is mesh-only cleanup and rebuilding the mesh replaces it. See
 are available. A rough point-cloud mesh may be generated instead if those sources
 cannot be used. The status message distinguishes the fallback.
 
+**Generate surface** keeps measured open geometry; **Make solid** closes the
+existing surface as a separate derived result. **Inspect / repair** offers defect
+overlays, previewed small-hole repair and boundary-preserving simplification. See
+[mesh finishing](mesh-cleanup.md#scanned-surface-printable-solid-and-meshlab-tools)
+for limits and optional PyMeshLab installation.
+
 **Optimise alignment** and the point-spacing buttons reprocess the saved geometry.
-Spacing is not a dimensional-accuracy guarantee. Geometry changes may retire meshes;
+Detail uses 0.25 mm spacing and mesh voxels; Fine uses 0.5 mm, Medium 1 mm and
+Coarse 2 mm. Tracking retains its existing grid. Smaller spacing costs memory and
+processing and cannot recover features the sensor did not measure. Spacing is
+not a dimensional-accuracy guarantee. Geometry changes may retire meshes;
 generate them again before exporting. If reconstructing a closed solid crosses a
 deleted lasso region, the cleaned surface is exported instead, with closure marked
 false. Do not assume every STL is watertight or suitable for printing.
-
-### Fit smooth CAD surfaces
-
-**Cleanup → Fit CAD surface to selection** carries a brush/lasso region into
-**Mesh → Fit CAD surface**. Fit a plane or cubic B-spline, inspect held-out height
-errors and optionally thicken the fitted skin into a smooth 5 mm CAD cutting body.
-Save STEP, reload its settings and use Undo/Redo. See
-[surface fitting](surface-fitting.md) for convex-boundary, error-metric and
-single-patch limitations.
 
 ### Thicken surface for CAD
 
@@ -185,3 +231,16 @@ tools and CAD deviation maps
 and multi-patch/whole-part reverse engineering remain future work; see the [proposed roadmap](roadmap.md).
 Synthetic automated and browser checks
 do not replace validation on real scans.
+
+### Returning to a generated mesh
+
+Generated surface meshes and printable exports stay on the saved editing copy.
+Reopening an existing editing copy does not run initial preparation again. Opening
+its library source reuses the matching editing copy when the source version still
+matches; older copies are reused only when their preserved initial state verifies
+the origin. A changed source or a copy in the Bin is not silently substituted.
+
+The viewer opens an existing mesh by default and remembers explicit display and
+colour choices per saved scan in browser storage. Choosing Point cloud remains
+an explicit preference. If a remembered printable solid no longer exists, the
+viewer falls back to the available mesh. Display preferences never change exports.

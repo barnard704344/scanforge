@@ -118,6 +118,10 @@ def test_region_api_checks_pairing_busy_stale_mesh_and_runs_real_worker():
             state=service.state();return request('/api/command',dict(action=action,instance=state['instance'],revision=state['revision'],**data))
         assert guest('/model/regions.json')[0]==401
         assert command('open',name=copy.name)[0]==200
+        for _ in range(150):
+            if not service.state()['processing']:break
+            time.sleep(.1)
+        assert not service.state()['job_failed'],service.state().get('job_result')
         info=json.loads(request('/model/info.json')[1]);region=dict(kind='plane',normal=[0,1,0],offset=0)
         data=dict(name=copy.name,model_version=info['version'],operation='save-region',rule=dict(name='Top',region=region))
         assert command('edit-operation',**dict(data,model_version='stale'))[0]==409

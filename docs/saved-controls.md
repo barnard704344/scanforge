@@ -19,7 +19,7 @@ several unrelated save sections open together.
   area. Long settings do not push the action buttons out of view on laptops.
 - **Status:** progress, completion and errors below the action area.
 
-Native lists remain for actual property choices such as axis, surface type and
+Native lists remain for actual property choices such as axis, display mode and
 thickness direction. Expand/collapse section arrows have been removed.
 
 ## Tools
@@ -35,20 +35,19 @@ thickness direction. Expand/collapse section arrows have been removed.
 | Cleanup | Islands | Preview disconnected components, then Remove/Cancel |
 | Cleanup | Regions | Store, recall or remove named selection definitions |
 | Cleanup | Restore | Restore all geometric deletion regions |
-| Mesh | Build mesh | Generate the surface |
-| Mesh | Fit CAD | Fit a plane/B-spline; Preview, Save fit or Cancel |
+| Mesh | Build mesh | Generate the surface or make a separate closed solid |
+| Mesh | Inspect / repair | Inspect defects; preview small-hole repair or simplification |
 | Mesh | Thicken | Preview and save a separate cutting shell |
 | Mesh | Rebuild | Choose point spacing; Rebuild points or Optimise poses |
 
 Switching away from brush/lasso finishes interaction so the camera can orbit;
 completed selections remain available within Cleanup, including for smoothing or
 named-region storage. Starting a new selection still replaces the old selection.
-Leaving crop, island, fitting or thickness inspection cancels that tool's temporary
+Leaving crop, island or thickness inspection cancels that tool's temporary
 preview. Nothing is committed merely by choosing another tool.
 
-A selected region offers **Fit CAD** and **Store region** shortcuts above the task
-buttons. Fit CAD carries the region into Mesh and opens the fitting properties.
-Saved fit/shell inspection commands appear in a compact **Saved result** area
+A selected region offers a **Store region** shortcut above the task buttons.
+Saved shell inspection commands appear in a compact **Saved result** area
 only when a corresponding result exists.
 
 ## Saving and export
@@ -73,6 +72,6 @@ On phones the panel moves below the viewport and the task actions stay sticky
 while settings scroll. The same preview/save/cancel semantics apply. Laptop
 validation includes 1366×768 as well as 1920×1080; phone checks use 390×844.
 
-Browser checks cover all 14 inspectors, original command handlers, selection
-preservation and orbit, cut/delete/Undo, fitted STEP/thickness workflows, nested
+Browser checks cover the tool inspectors, original command handlers, selection
+preservation and orbit, cut/delete/Undo, thickness workflows, nested
 Frames/Align visibility, available-export filtering and responsive action layout.

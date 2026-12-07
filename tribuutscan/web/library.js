@@ -9,7 +9,13 @@ function blocked(){return !state||state.processing||state.recording||state.meshi
 async function api(path,data){const response=await fetch(path,{method:data===undefined?'GET':'POST',headers:data===undefined?{}:{'Content-Type':'application/json','X-Tribuutscan':'1'},body:data===undefined?undefined:JSON.stringify(data),signal:AbortSignal.timeout(25000)});if(response.status===401)throw Error('Pair this browser in Capture, then return to the Scan Library.');const result=await response.json();if(!response.ok)throw Error(result.error||'Host request failed');return result;}
 async function command(action,extra){const current=await api('/api/state');return api('/api/command',{action,...extra,instance:current.instance,revision:current.revision});}
 function button(text,action,item,handler){const node=el('button',text);node.type='button';node.dataset.action=action;node.disabled=pending||blocked()||(action!=='open'&&state?.demo);node.onclick=handler;return node;}
-async function open(item){if(pending)return;pending=true;error();render();try{await command('open',{name:item.id});location.assign('/model/');}catch(e){error(e.message);}finally{pending=false;render();}}
+async function open(item){if(pending)return;pending=true;error();render();try{const opened=await command('open',{name:item.id});
+ if(opened?.preparing){$('notice').textContent='Preparing scan: removing the confirmed base and small floating fragments…';
+  let current;do{await new Promise(resolve=>setTimeout(resolve,400));current=await api('/api/state');}while(current.processing);
+  if(current.job_failed)throw Error(current.job_result||'Preparation failed. The original scan is unchanged.');
+  if(opened.output&&current.selected!==opened.output)throw Error('The selected scan changed. Open the scan again.');
+ }
+ location.assign('/model/');}catch(e){error(e.message);}finally{pending=false;render();}}
 function showDialog(name,item){dialogItem={...item};for(const id of ['rename-error','trash-error'])$(id).hidden=true;if(name==='rename-dialog')$('display-name').value=item.display_name;if(name==='trash-dialog')$('trash-name').textContent=item.display_name;$(name).showModal();if(name==='rename-dialog')$('display-name').select();}
 async function mutate(operation,item,title){
  if(pending)return;pending=true;render();for(const node of document.querySelectorAll('dialog button'))node.disabled=true;

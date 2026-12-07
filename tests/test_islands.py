@@ -67,8 +67,12 @@ def test_island_preview_and_apply_api_are_paired_fresh_and_busy_guarded():
         assert guest('/api/islands/result?job=test')[0]==401
         assert guest('/api/command',{'action':'edit-operation','operation':'preview-islands'})[0]==401
         assert command('open',name=source.name)[0]==200
+        for _ in range(150):
+            if not service.state()['processing']:break
+            time.sleep(.1)
+        assert not service.state()['job_failed'], service.state().get('job_result')
         info=json.loads(request('/model/info.json')[1])
-        data=dict(name=source.name,model_version=info['version'],operation='preview-islands',rule={'min_triangles':2},mesh_version=info['mesh'])
+        data=dict(name=info['name'],model_version=info['version'],operation='preview-islands',rule={'min_triangles':2},mesh_version=info['mesh'])
         assert command('edit-operation',**dict(data,mesh_version='stale'))[0]==409
         with patch.object(service,'processing',SimpleNamespace(poll=lambda:None)):
             assert command('edit-operation',**data)[0]==409
@@ -84,4 +88,4 @@ def test_island_preview_and_apply_api_are_paired_fresh_and_busy_guarded():
         full=json.loads(request('/api/islands/result?job='+job)[1])
         assert full['job']==job and full['result']['mask']
         assert request('/api/islands/result?job=stale')[0]==404
-        assert command('edit-operation',name=source.name,model_version=info['version'],operation='remove-islands',rule=preview['result'])[0]==409  # editing copy required
+        assert command('edit-operation',name=source.name,model_version=info['version'],operation='remove-islands',rule=preview['result'])[0]==409  # stale original selection

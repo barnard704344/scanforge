@@ -48,9 +48,12 @@ Choose checks for the changed paths and report what actually ran.
 | HTTP host, pairing, previews, restart | `tribuutscan/webapp.py` |
 | Saved-workspace CAD palette and task dock | `tribuutscan/web/workspace-panel.js`, `workspace-panel.css` |
 | Browser capture and saved-result pages | `tribuutscan/web/` |
-| Saved-scan manual alignment and full-session save | `tribuutscan/alignment.py`, `tribuutscan/web/alignment.*` |
+| Saved-scan automatic/manual alignment and full-session save | `tribuutscan/alignment.py`, `alignment_auto.py`, `alignment_profile.py`, `tribuutscan/web/alignment.*` |
+| Owned source cleanup policies for aligned-frame fusion | `tribuutscan/alignment_masks.py` |
+| Automatic working-copy preparation and uncertain-base review | `tribuutscan/auto_cleanup.py` |
+| Mesh diagnostics, previewed repair/reduction and separate closing | `tribuutscan/mesh_tools.py`, `web/mesh-tools.js` |
+| Per-user local Linux launchers | `tools/install-shortcuts.py` |
 | Saved-frame catalogue, preserved baseline and section rebuilds | `tribuutscan/frame_editor.py`, `web/frame-editor.*` |
-| Scattered-point fitting, CAD face/offset worker and error view | `tribuutscan/surface_fit.py`, `surface_fit_cad.py`, `web/surface-fit-tools.js` |
 | Offset shells and optional headless FreeCAD STEP worker | `tribuutscan/thickness.py`, `thickness_step.py`, `web/thickness-tools.js` |
 | Mesh island analysis and filtering worker | `tribuutscan/islands.py`, editing history in `edit_session.py` |
 | Paced recovery search selection | `tribuutscan/recovery.py` (integration in `cloud.py`) |
@@ -88,7 +91,8 @@ Saved-result processing creates editable copies by default in the UI. Lasso
 regions use viewer projection matrices but are evaluated against camera-world
 millimetres in `Scanner.output_mask`, including fused mesh extraction. Keep that
 coordinate conversion covered by tests. Pose optimisation is blocked after lasso
-cleanup; alignment also requires an uncleaned source. Edited copies must not become
+cleanup. Alignment accepts cleaned/tabletop sources with owned per-source masks;
+automatic preparation must first be undone. Edited copies must not become
 the capture controller's automatic continuation target.
 
 History snapshots and temporary work sessions preserve relative source-recording

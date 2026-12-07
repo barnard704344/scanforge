@@ -19,6 +19,7 @@ const document={activeElement:null,getElementById:id=>all.find(node=>node.id===i
 const get=id=>document.getElementById(id);get('kind').value=get('output').value='all';get('sort').value='newest';
 const entry=(id,name,kind,family,parents=[],trashed_at=null)=>({id,display_name:name,kind,family,parents,trashed_at,revision:0,created:1795420000,points:100,storage:{geometry:1000},bytes:1000,exports:{mesh:kind==='capture'},recordings:[],dependents:[],thumbnail_version:'1'});
 let items=[entry('a-scan','Raw <head>','capture','a-scan'),entry('b-scan','Cleanup copy','edited','a-scan',['a-scan']),entry('c-scan','Earlier scan','capture','c-scan',[],1)];items[0].dependents=['b-scan'];
+let preparationResult=null;
 let state={phase:'idle',processing:false,instance:'host',revision:1},requests=[],navigations=[];
 const fetch=async(path,options)=>{
  if(path==='/api/library/bin-plan')return {ok:true,status:200,json:async()=>({signature:'reviewed',deletable:['c-scan'],protected:[],bytes:1000})};
@@ -26,7 +27,7 @@ const fetch=async(path,options)=>{
  if(path==='/api/library')return {ok:true,status:200,json:async()=>({items:structuredClone(items)})};
  const data=JSON.parse(options.body);requests.push(data);const item=items.find(i=>i.id===data.name);
  if(data.action==='library-empty-bin'){assert.equal(data.signature,'reviewed');items=items.filter(i=>i.id!=='c-scan');return {ok:true,status:200,json:async()=>({deleted:['c-scan'],protected:[],failed:[]})};}
- if(data.action==='open')return {ok:true,status:200,json:async()=>({...state})};
+ if(data.action==='open')return {ok:true,status:200,json:async()=>preparationResult||({...state})};
  if(data.entry_revision!==item.revision)return {ok:false,status:400,json:async()=>({error:'Entry changed; refresh and try again'})};
  if(data.action==='library-rename')item.display_name=data.display_name;
  if(data.action==='library-trash')item.trashed_at=2;
@@ -48,6 +49,15 @@ control('a-scan','rename').onclick();get('display-name').value='Friendly <scan>'
 get('rename-form').onsubmit({preventDefault(){}});await until(()=>!get('rename-dialog').open);
 assert.equal(card('a-scan').querySelector('h3').textContent,'Friendly <scan>');
 await control('a-scan','open').onclick();assert.equal(requests.at(-1).name,'a-scan');assert.equal(navigations.at(-1),'/model/');
+preparationResult={preparing:true,output:'working-scan'};const priorNavigations=navigations.length;
+const opening=control('a-scan','open').onclick();await until(()=>get('notice').textContent.includes('Preparing scan'));
+state.processing=true;await new Promise(resolve=>setTimeout(resolve,430));
+assert.equal(navigations.length,priorNavigations,'preparation must finish before entering the workspace');
+state.processing=false;state.selected='working-scan';await opening;assert.equal(navigations.length,priorNavigations+1);
+state.job_failed=true;state.job_result='Preparation failed; original retained';
+await control('a-scan','open').onclick();assert.equal(navigations.length,priorNavigations+1);assert.match(get('error').textContent,/original retained/);
+state.job_failed=false;preparationResult=null;
+
 control('a-scan','trash').onclick();assert.equal(get('trash-dialog').open,true);get('trash-form').onsubmit({preventDefault(){}});
 await until(()=>!get('trash-dialog').open);assert.equal(cards().length,1);assert.ok(card('b-scan'),'derived copy remains in active library');
 get('trash-tab').onclick();assert.equal(cards().length,2);assert.equal(get('trash-note').hidden,false);

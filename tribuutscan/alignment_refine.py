@@ -117,7 +117,7 @@ def run(spec):
     a, b = Path(spec['reference']), Path(spec['moving'])
     if [alignment.version(a), alignment.version(b)] != spec['versions']:
         raise ValueError('A source scan changed; reload both scans')
-    alignment.compatible(a, b)
+    alignment.readable_pair(a, b)
     points = []
     for path in (a, b):
         rec = view3d.read_ply(path / 'cloud.ply')

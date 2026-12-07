@@ -11,9 +11,10 @@ summary{cursor:pointer;font-weight:600;color:var(--text)}details[open]>summary{m
 <aside class="tools"><nav aria-label="Saved scan tools" class="tool-tabs" role="tablist">
 <button aria-controls="panel-view" aria-selected="true" data-tool="view" id="tab-view" role="tab">View</button><button aria-controls="panel-frames" aria-selected="false" data-tool="frames" disabled="" id="tab-frames" role="tab" tabindex="-1">Frames</button><button aria-controls="panel-align" aria-selected="false" data-tool="align" id="tab-align" role="tab" tabindex="-1">Align</button><button aria-controls="panel-cleanup" aria-selected="false" data-tool="cleanup" id="tab-cleanup" role="tab" tabindex="-1">Cleanup</button><button aria-controls="panel-mesh" aria-selected="false" data-tool="mesh" id="tab-mesh" role="tab" tabindex="-1">Mesh</button><button aria-controls="panel-export" aria-selected="false" data-tool="export" id="tab-export" role="tab" tabindex="-1">Export</button></nav>
 <div class="history"><button disabled="" id="edit-undo">Undo</button><button disabled="" id="edit-redo">Redo</button></div>
+<section hidden="" id="preparation" style="padding:10px 14px;border-bottom:1px solid var(--line)"><h2>Scan preparation</h2><p id="preparation-summary" role="status"></p><div class="buttons"><button id="preparation-before" aria-pressed="false">Show before</button><button id="preparation-undo">Undo cleanup</button><button id="preparation-run">Run cleanup</button><button id="preparation-review">Review uncertain base</button><button id="preparation-base">Restore base</button></div><div hidden="" id="base-review-actions"><label for="base-review-area">Uncertain area</label><select id="base-review-area"></select><p id="base-review-help" role="status"></p><div class="buttons"><button id="base-review-prev">Previous</button><button id="base-review-next">Next</button><button id="base-review-focus">Focus area</button></div><div class="buttons"><button class="primary" id="base-review-keep">Keep as model</button><button id="base-review-remove">Remove as base</button></div><div class="buttons"><button id="base-review-keep-all">Keep all remaining</button><button id="base-review-close">Close review</button></div><p>Each decision is saved with Undo. Close review to use the brush for finer edits.</p></div></section>
 <div id="tool-palette-mount"></div><div id="active-task-heading"><span aria-hidden="true" id="active-tool-icon"></span><div><h2 id="active-tool-title">Display</h2><p id="active-tool-note">Inspect the scan</p></div></div><div class="tool-content">
 <div aria-labelledby="tab-view" data-panel="view" id="panel-view" role="tabpanel"><section aria-labelledby="active-tool-title" data-inspector="display"><h2>Model</h2><div hidden="" id="piece-picker"><label>Pieces<select id="piece"></select></label><p id="piece-note"></p></div>
-<label>Display<select id="show"><option value="cloud">Point cloud</option><option disabled="" value="mesh">Mesh (not generated)</option><option disabled="" value="solid">Printable solid (not generated)</option><option disabled="" value="thickened">Cutting shell (not generated)</option><option disabled="" value="fitted">Fitted CAD surface (not generated)</option><option disabled="" value="fitted-body">Smooth cutting body (not generated)</option></select></label><div id="sizebox"><label>Point size<input id="size" max="4" min="0.3" step="0.1" type="range" value="1.5"/></label></div><label>Colour<select id="mode"><option value="rgb">Camera colour</option><option value="coverage">Observation coverage</option><option value="grey">Neutral grey</option><option value="seen">Times seen</option><option value="height">Height</option></select></label><div hidden="" id="coverage-legend"><ul id="coverage-colours"><li><span class="swatch light"></span>Amber · seen 1–2 times</li><li><span class="swatch repeat"></span>Blue · seen 3+ times</li></ul><p id="coverage-note"></p></div><button class="wide" id="reset">Fit model to view</button><div class="buttons"><button data-direction="front">Front</button><button data-direction="right">Right</button><button data-direction="top">Top</button></div></section><section aria-labelledby="active-tool-title" data-inspector="statistics" hidden=""><h2>Scan information</h2><dl><dt>Points</dt><dd id="points">–</dd><dt>Point spacing</dt><dd id="pd">–</dd><dt>Source points</dt><dd id="raw">–</dd><dt>Accepted views</dt><dd id="frames">–</dd></dl><span hidden=""><span id="capture"></span><span id="tracking"></span><span id="geometry"></span><span id="last-view-label"></span><span id="last-view"></span><span id="scanhint"></span></span></section></div>
+<label>Display<select id="show"><option value="cloud">Point cloud</option><option disabled="" value="mesh">Mesh (not generated)</option><option disabled="" value="solid">Printable solid (not generated)</option><option disabled="" value="thickened">Cutting shell (not generated)</option></select></label><div id="sizebox"><label>Point size<input id="size" max="4" min="0.3" step="0.1" type="range" value="1.5"/></label></div><label>Colour<select id="mode"><option value="rgb">Camera colour</option><option value="coverage">Observation coverage</option><option value="grey">Neutral grey</option><option value="blue">Solid blue</option><option value="green">Solid green</option><option value="seen">Times seen</option><option value="height">Height</option></select></label><div hidden="" id="coverage-legend"><ul id="coverage-colours"><li><span class="swatch light"></span>Amber · seen 1–2 times</li><li><span class="swatch repeat"></span>Blue · seen 3+ times</li></ul><p id="coverage-note"></p></div><button class="wide" id="reset">Fit model to view</button><div class="buttons"><button data-direction="front">Front</button><button data-direction="right">Right</button><button data-direction="top">Top</button></div></section><section aria-labelledby="active-tool-title" data-inspector="statistics" hidden=""><h2>Scan information</h2><dl><dt>Points</dt><dd id="points">–</dd><dt>Point spacing</dt><dd id="pd">–</dd><dt>Source points</dt><dd id="raw">–</dd><dt>Accepted views</dt><dd id="frames">–</dd></dl><span hidden=""><span id="capture"></span><span id="tracking"></span><span id="geometry"></span><span id="last-view-label"></span><span id="last-view"></span><span id="scanhint"></span></span></section></div>
 <div aria-labelledby="tab-frames" data-panel="frames" hidden="" id="panel-frames" role="tabpanel"><p>Loading frame editor…</p></div>
 <div aria-labelledby="tab-align" data-panel="align" hidden="" id="panel-align" role="tabpanel"><p>Loading alignment workspace…</p></div>
 <div aria-labelledby="tab-cleanup" data-panel="cleanup" hidden="" id="panel-cleanup" role="tabpanel">
@@ -26,12 +27,13 @@ summary{cursor:pointer;font-weight:600;color:var(--text)}details[open]>summary{m
 <section aria-labelledby="active-tool-title" data-inspector="crop" hidden=""><h2>Crop and base</h2><button class="wide" data-action="crop-off" id="crop-off">Clear crop</button><div hidden="" id="cropbox"><p class="tool-help">Move the box faces to keep what is inside.</p><label for="c0">Left<output id="v0">0 mm</output></label><input id="c0" max="1" min="0" step="1" type="range" value="0"/><label for="c3">Right<output id="v3">0 mm</output></label><input id="c3" max="1" min="0" step="1" type="range" value="0"/><label for="c1">Bottom<output id="v1">0 mm</output></label><input id="c1" max="1" min="0" step="1" type="range" value="0"/><label for="c4">Top<output id="v4">0 mm</output></label><input id="c4" max="1" min="0" step="1" type="range" value="0"/><label for="c2">Back<output id="v2">0 mm</output></label><input id="c2" max="1" min="0" step="1" type="range" value="0"/><label for="c5">Front<output id="v5">0 mm</output></label><input id="c5" max="1" min="0" step="1" type="range" value="0"/><button id="crop-apply">Apply crop</button><button id="crop-cancel">Cancel</button></div><h3>Support plane</h3><div class="buttons"><button data-action="base-off">Remove base</button><button data-action="base-on">Keep base</button></div></section>
 <section aria-labelledby="active-tool-title" data-inspector="restore" hidden=""><h2>Restore deleted regions</h2><p class="tool-help">Restore all regions removed by brush, lasso and primitive cuts. Crop/base settings remain. Use Undo to restore only the previous edit.</p><button id="cleanup-clear">Restore regions</button></section></div>
 <div aria-labelledby="tab-mesh" data-panel="mesh" hidden="" id="panel-mesh" role="tabpanel">
-<section aria-labelledby="active-tool-title" data-inspector="build" hidden=""><h2>Build mesh</h2><p class="tool-help">Build the surface from recorded depth when available. A rough point-cloud surface is the fallback.</p><p class="tool-report" id="mesh-status"></p><button data-action="mesh">Generate mesh</button></section>
-<section aria-labelledby="active-tool-title" data-inspector="fit" hidden="" id="surface-fit-section"><h2>Fit CAD surface</h2><p class="tool-help">Fit the saved points as a plane or one smooth B-spline patch.</p><label>Region<select id="fit-region"><option value="whole">Whole scan</option></select></label><label>Surface<select id="fit-kind"><option value="bspline">Cubic B-spline</option><option value="plane">Plane</option></select></label><label>Controls per side<input id="fit-controls" max="10" min="4" type="number" value="6"/></label><label>Smoothness<input id="fit-smoothness" max="1" min="0" step="0.01" type="range" value="0.01"/></label><label>Error colour range ± mm<input id="fit-tolerance" max="5" min="0.001" step="0.05" type="number" value="0.1"/></label><label><input id="fit-thicken" type="checkbox"/> Thicken fitted surface</label><div hidden="" id="fit-body-options"><label>Thickness · mm<input id="fit-mm" max="20" min="0.1" step="0.5" type="number" value="5"/></label><label>Direction<select id="fit-direction"><option value="backward">Behind fitted surface</option><option value="forward">In front of fitted surface</option></select></label></div><label>Preview display<select disabled="" id="fit-display"><option value="overlay">Surface and error points</option><option value="surface">Fitted surface / body</option><option value="error">Error on scan samples</option></select></label><p class="tool-report" id="fit-status" role="status">Select a region to fit.</p><p hidden="" id="fit-legend">Blue below · green near fit · red above, along the patch normal.</p><p class="tool-help">The convex outline bridges holes and concave gaps. Fit smaller patches for shapes that wrap around.</p><div class="saved-result" hidden="" id="fit-saved-result"><h3>Saved result</h3><div class="buttons"><button disabled="" id="fit-inspect">Inspect</button><button disabled="" id="fit-edit">Edit settings</button></div></div><button disabled="" id="fit-preview">Preview</button><button disabled="" id="fit-apply">Save fit</button><button disabled="" id="fit-cancel">Cancel</button></section>
+<section aria-labelledby="active-tool-title" data-inspector="build" hidden=""><h2>Build mesh</h2><p class="tool-help">Generate the measured surface first, preserving any missing areas. Make a printable solid separately when you want gaps closed. The solid uses the existing surface without re-fusing raw frames.</p><p class="tool-report" id="mesh-status"></p><button data-action="mesh-surface">Generate scanned surface</button><button id="mesh-solid" disabled>Make printable solid</button></section>
+
+<section aria-labelledby="active-tool-title" data-inspector="meshcare" hidden><h2>Inspect and finish mesh</h2><label>Operation<select id="mesh-tool-kind"><option value="quality">Inspect boundaries and defects</option><option value="repair">Repair small holes</option><option value="simplify">Simplify, preserving boundaries</option></select></label><div id="mesh-hole-settings" hidden><label>Maximum hole diameter · mm<input id="mesh-hole-mm" type="number" min="0.1" max="10" step="0.1" value="1"></label><p>Only small closed loops qualify. The largest boundary stays protected. Preview carefully: a small opening may be intentional.</p></div><div id="mesh-reduce-settings" hidden><label>Target triangles<input id="mesh-target-faces" type="number" min="1000" max="2000000" step="10000" value="500000"></label><label>Maximum sampled deviation · mm<input id="mesh-max-error" type="number" min="0.01" max="1" step="0.01" value="0.15"></label></div><p id="mesh-tool-report" class="tool-report">Inspect open boundaries before filling gaps. Source points stay unchanged.</p><button id="mesh-tool-preview" disabled>Preview</button><button id="mesh-tool-apply" disabled>Apply</button><button id="mesh-tool-clear" disabled>Clear preview</button></section>
 <section aria-labelledby="active-tool-title" data-inspector="thicken" hidden=""><h2>Thicken scan</h2><p class="tool-help">Create a closed cutting shell from one connected open surface.</p><label>Thickness · mm<input id="thickness-mm" max="20" min="0.1" step="0.5" type="number" value="5"/></label><label>Direction<select id="thickness-direction"><option value="backward">Behind surface · reverse normals</option><option value="forward">In front · along normals</option><option value="symmetric">Both sides · half each</option></select></label><label>Detail<select id="thickness-detail"><option value="5000">CAD · up to 5,000 source triangles</option><option value="10000">Fine CAD · up to 10,000</option><option value="1000">Coarse CAD · up to 1,000</option><option value="0">Full source detail</option></select></label><label><input disabled="" id="thickness-step" type="checkbox"/> Also create CAD STEP</label><p id="thickness-backend">Checking CAD support…</p><p class="tool-report" id="thickness-status">Generate a surface mesh first.</p><p class="tool-help">CAD detail approximates the source; inspect sampled deviation. STEP is faceted. One-sided thickness keeps one reference skin fixed.</p><div class="saved-result" hidden="" id="thicken-saved-result"><h3>Saved result</h3><div class="buttons"><button disabled="" id="thickness-inspect">Inspect shell</button></div></div><button disabled="" id="thickness-preview">Preview</button><button disabled="" id="thickness-apply">Save shell</button><button disabled="" id="thickness-cancel">Cancel</button></section>
 <section aria-labelledby="active-tool-title" data-inspector="rebuild" hidden=""><h2>Rebuild points</h2><p class="tool-help">Rebuild point spacing or optimise alignment before geometric cleanup. Generated meshes may be retired.</p><button data-action="optimise">Optimise poses</button><div class="buttons"><button data-action="detail">0.25 mm</button><button data-action="small">0.5 mm</button><button data-action="medium">1 mm</button><button data-action="large">2 mm</button></div></section></div>
-<div aria-labelledby="tab-export" data-panel="export" hidden="" id="panel-export" role="tabpanel"><section class="export-files"><h2>Download</h2><div class="downloads"><button id="dl-ply">Point cloud · PLY</button><button disabled="" id="dl-mesh">Surface mesh · PLY</button><button disabled="" id="dl-stl">Printable mesh · STL</button><button disabled="" id="dl-solid">Coloured solid · PLY</button><button disabled="" id="dl-thickness-stl">Cutting shell · STL (mm)</button><button disabled="" id="dl-thickness-step">Cutting solid · STEP (mm)</button><button disabled="" hidden="" id="dl-fit-surface">Fitted surface · STEP (mm)</button><button disabled="" hidden="" id="dl-fit-body">Smooth cutting body · STEP (mm)</button><button disabled="" hidden="" id="dl-fit-stl">Smooth cutting body · STL (mm)</button><button id="dl-png">Save current view · PNG</button></div><p>PLY coordinates are metres. STL and STEP coordinates are millimetres. Check orientation and scale in the receiving application.</p><p id="export-status"></p></section><section class="copy-card"><h2>Scan copy</h2><p>Tool changes save automatically to an editable copy. Create another copy when you want a separate version.</p><button class="wide" id="copy-scan">Save separate copy</button></section></div>
-</div><div id="tool-task-footer"><div id="selection-strip"><p id="selection-count" role="status"></p><div id="selection-shortcuts"><button class="wide" disabled="" id="fit-selected">Fit CAD surface to selection</button><button id="selection-store" type="button">Store region</button></div></div><div id="tool-action-mount"></div><p id="task-save-note">Edits save to a separate copy. Undo remains available.</p></div><p id="status" role="status">Loading saved scan…</p><div hidden="" id="panel-command-rack"><button id="brush-start">Paint selection</button><button disabled="" id="brush-finish">Finish painting</button><button class="wide" id="lasso-start">Draw lasso selection</button><button disabled="" id="lasso-delete">Delete selected region</button><button id="lasso-cancel">Clear selection</button><button id="crop-open">Crop / base</button></div></aside><iframe hidden="" id="frame-editor" title="Accepted frame editor"></iframe><iframe hidden="" id="alignment-frame" title="Saved scan alignment"></iframe></main>
+<div aria-labelledby="tab-export" data-panel="export" hidden="" id="panel-export" role="tabpanel"><section class="export-files"><h2>Download</h2><div class="downloads"><button id="dl-ply">Point cloud · PLY</button><button disabled="" id="dl-mesh">Surface mesh · PLY</button><button disabled="" id="dl-stl">Printable mesh · STL</button><button disabled="" id="dl-solid">Coloured solid · PLY</button><button disabled="" id="dl-thickness-stl">Cutting shell · STL (mm)</button><button disabled="" id="dl-thickness-step">Cutting solid · STEP (mm)</button><button id="dl-png">Save current view · PNG</button></div><p>PLY coordinates are metres. STL and STEP coordinates are millimetres. Check orientation and scale in the receiving application.</p><p id="export-status"></p></section><section class="copy-card"><h2>Scan copy</h2><p>Tool changes save automatically to an editable copy. Create another copy when you want a separate version.</p><button class="wide" id="copy-scan">Save separate copy</button></section></div>
+</div><div id="tool-task-footer"><div id="selection-strip"><p id="selection-count" role="status"></p><div id="selection-shortcuts"><button id="selection-store" type="button">Store region</button></div></div><div id="tool-action-mount"></div><p id="task-save-note">Edits save to a separate copy. Undo remains available.</p></div><p id="status" role="status">Loading saved scan…</p><div hidden="" id="panel-command-rack"><button id="brush-start">Paint selection</button><button disabled="" id="brush-finish">Finish painting</button><button class="wide" id="lasso-start">Draw lasso selection</button><button disabled="" id="lasso-delete">Delete selected region</button><button id="lasso-cancel">Clear selection</button><button id="crop-open">Crop / base</button></div></aside><iframe hidden="" id="frame-editor" title="Accepted frame editor"></iframe><iframe hidden="" id="alignment-frame" title="Saved scan alignment"></iframe></main>
 
 <script type="module">
 
@@ -39,7 +41,7 @@ import * as THREE from "three";
 import { OrbitControls } from "./OrbitControls.js";
 import { installRegionTools } from "./region-tools.js";
 import { installThicknessTools } from "./thickness-tools.js";
-import { installSurfaceFitTools } from "./surface-fit-tools.js";
+import { installMeshTools } from "./mesh-tools.js";
 import { installWorkspacePanel } from "./workspace-panel.js";
 
 const canvas = document.getElementById("view");
@@ -59,11 +61,12 @@ camera.add(headlight);  // lights the mesh from where you look
 scene.add(camera);
 let points = null, data = null, cloudKey = null, pointMm = 1, framed = false, messageAt = 0, session = {};
 let pieceScan = null, selectedPiece = null, pieceSignature = "", pieceEpoch = 0, reframePiece = false;
-const shapes = { mesh: { obj: null, version: null, rgb: null }, solid: { obj: null, version: null, rgb: null }, thickened: { obj: null, version: null, rgb: null }, fitted: { obj: null, version: null, rgb: null }, "fitted-body": { obj: null, version: null, rgb: null } };
-const SHAPE_NAMES = { mesh: "Mesh", solid: "Solid", thickened: "Cutting shell", fitted: "Fitted CAD surface", "fitted-body": "Smooth cutting body" };  // the scanned surface; the closed solid (as the STL)
+const shapes = { mesh: { obj: null, version: null, rgb: null }, solid: { obj: null, version: null, rgb: null }, thickened: { obj: null, version: null, rgb: null } };
+const SHAPE_NAMES = { mesh: "Mesh", solid: "Solid", thickened: "Cutting shell" };  // the scanned surface; the closed solid (as the STL)
 const $ = (id) => document.getElementById(id);
+let beforeView=null, comparisonKind=null, baseReview=null, reviewLoading=false, reviewEpoch=0;
 let lastInfo=null, busy=false, tool='view', desiredMesh=false, lasso=false, selectedRegion=null, stroke=[], refreshFailed=false;
-let islandPreview=null, regionTools=null, thicknessTools=null, surfaceFitTools=null, workspacePanel=null;
+let islandPreview=null, regionTools=null, thicknessTools=null, meshTools=null, workspacePanel=null;
 let lassoPointer=null, selectionKeep=null, selectionCount=0, deletePreview=null, renderedModel=null;
 const coverageRGB = {
   light: new THREE.Color(0xffc45c).toArray(),
@@ -98,12 +101,25 @@ function ramp(t) {  // blue -> cyan -> green -> yellow -> red
   return [r, g, b];
 }
 
+const solidRGB = {
+  blue: new THREE.Color(0x579bec).toArray(),
+  green: new THREE.Color(0x43b982).toArray(),
+};
+function fillSolidColour(out, mode) {
+  const rgb = solidRGB[mode];
+  if (!rgb) return false;
+  for (let i = 0; i < out.length; i += 3) out.set(rgb, i);
+  return true;
+}
+
 function colours() {
   const n = data.n, out = new Float32Array(n * 3), mode = $("mode").value;
   if (mode === "rgb") {
     for (let i = 0; i < n * 3; i++) out[i] = data.rgb[i] / 255;
   } else if (mode === "grey") {
     out.fill(0.72);
+  } else if (solidRGB[mode]) {
+    fillSolidColour(out, mode);
   } else if (mode === "coverage") {
     if (!data.seen) out.fill(0.72); // coverage cannot be inferred from a cloud without observation counts
     else for (let i = 0; i < n; i++) out.set(coverageRGB[coverageLevel(data.seen[i])], i * 3);
@@ -119,15 +135,15 @@ function colours() {
   return out;
 }
 
-function meshColours(kind) {  // camera colour, or plain grey for the shape
+function meshColours(kind) {  // Display-only colour; saved scan colours stay untouched.
   const rgb = shapes[kind].rgb, n = rgb.length / 3, out = new Float32Array(n * 3);
   if ($("mode").value === "rgb") for (let i = 0; i < n * 3; i++) out[i] = rgb[i] / 255;
-  else out.fill(0.72);
+  else if (!fillSolidColour(out, $("mode").value)) out.fill(0.72);
   return out;
 }
 
 async function loadMesh(kind) {  // "mesh" or "solid"
-  const report=kind==='thickened'?lastInfo.thickening:kind.startsWith('fitted')?lastInfo.surface_fit:null;
+  const report=kind==='thickened'?lastInfo.thickening:null;
   const query=report?'?'+new URLSearchParams({name:lastInfo.name,version:report.version}):'';
   const response = await fetch(`${kind}.bin${query}`);
   if (response.status === 404) return false;  // retired between this poll and the download
@@ -162,10 +178,11 @@ function shown() {  // what is on screen: the chosen shape when it is there, els
 
 function showWhich() {  // the cloud, the mesh or the solid
   const on = shown();
-  if (points) points.visible = on === points;
-  for (const kind in shapes) if (shapes[kind].obj) shapes[kind].obj.visible = shapes[kind].obj === on;
+  if (beforeView) beforeView.visible = true;
+  if (points) points.visible = (!beforeView||comparisonKind==='review') && on === points;
+  for (const kind in shapes) if (shapes[kind].obj) shapes[kind].obj.visible = (!beforeView||comparisonKind==='review') && shapes[kind].obj === on;
   $("sizebox").style.display = on === points ? "" : "none";
-  coverageLegend();thicknessTools?.display();surfaceFitTools?.display();
+  coverageLegend();thicknessTools?.display();meshTools?.display();
 }
 
 function coverageLegend() {
@@ -387,19 +404,35 @@ async function waitRenderedChange(name,version){
   }
 }
 async function runAction(action,label,query=''){
-  if(busy)return '';thicknessTools?.clear();surfaceFitTools?.clearPreview();busy=true;updateTools();status(`Working: ${label}…`);
+  if(busy)return '';thicknessTools?.clear();meshTools?.clear();busy=true;updateTools();status(`Working: ${label}…`);
   try{
     if(action==='crop-off')closeCrop(false);
-    await editable();status(`Working: ${label}…`);desiredMesh=action==='mesh';
+    await editable();status(`Working: ${label}…`);desiredMesh=['mesh','mesh-surface'].includes(action);
     const state=await host('/api/state');const snapshot=lastInfo;
     await host(`process/${action}${query}`,{name:snapshot.name,model_version:snapshot.version,revision:state.revision,instance:state.instance});
-    const message=await waitJob();if(action==='mesh')desiredMesh=true;
-    if(action==='crop'||action==='crop-off')await waitRenderedChange(snapshot.name,snapshot.version);
+    const message=await waitJob();if(['mesh','mesh-surface'].includes(action))desiredMesh=true;
+    if(['crop','crop-off','base-on','base-off'].includes(action))await waitRenderedChange(snapshot.name,snapshot.version);
     status(message);return message;
   }catch(e){status(e.message,true);return '';}
   finally{busy=false;updateTools();}
 }
 function updateTools(){
+  const preparation=lastInfo?.session?.preparation;
+  $('preparation').hidden=!lastInfo?.editing?.preparation_done;
+  $('preparation-summary').textContent=preparation?.active
+    ? `${preparation.base_detected?(!lastInfo?.session?.remove_base?'Base restored':preparation.base_points_removed?'Base removed':'No base points removed'):'No confirmed base; left unchanged'} · ${preparation.removed_fragments} floating fragments removed${preparation.review_fragments?` · ${preparation.review_fragments} larger detached pieces kept for review`:''}${preparation.uncertain_base_points?` · ${preparation.uncertain_base_points.toLocaleString()} uncertain points retained`:''}`
+    : 'Automatic cleanup undone. Your working copy is retained.';
+  updateBaseReviewTools();
+  $('preparation-before').disabled=reviewLoading||(!beforeView&&busy)||lastInfo?.phase!=='done'||!lastInfo?.before;
+  $('preparation-before').textContent=comparisonKind==='before'?'Return to current scan':'Show before';
+  $('preparation-before').setAttribute('aria-pressed',String(comparisonKind==='before'));
+  $('preparation-review').disabled=reviewLoading||(!beforeView&&busy)||lastInfo?.phase!=='done'||!preparation?.active||!preparation?.uncertain_base_points;
+  $('preparation-review').textContent=comparisonKind==='review'?'Close review':'Review uncertain base';
+  const outdatedBase=preparation?.active&&preparation?.base_detected&&preparation?.base_method!=='surface-evidence';
+  $('preparation-run').disabled=busy||lastInfo?.phase!=='done'||!!preparation?.active&&!outdatedBase;
+  $('preparation-run').textContent=outdatedBase?'Update cleanup':'Run cleanup';
+  $('preparation-undo').disabled=busy||lastInfo?.phase!=='done'||!preparation?.active;
+  $('preparation-base').disabled=busy||lastInfo?.phase!=='done'||!preparation?.base_detected||!lastInfo?.session?.remove_base;
   const done=lastInfo?.phase==='done',remote=location.pathname.startsWith('/model/');
   document.querySelectorAll('[data-action]').forEach(el=>{el.disabled=busy||!done||!remote;el.classList.toggle('later',el.disabled);});
   $('tab-frames').disabled=busy||!done||!remote;
@@ -421,9 +454,130 @@ function updateTools(){
   $('mesh-status').textContent=lastInfo?.mesh?'Surface mesh available. Regenerate after geometry cleanup.':'No surface mesh generated yet.';
   $('dl-stl').disabled=busy||(!lastInfo?.stl&&(!done||!lastInfo?.mesh));
   $('dl-stl').classList.toggle('later',$('dl-stl').disabled);
-  $('dl-stl').textContent=lastInfo?.stl?'Printable mesh · STL (mm)':'Surface mesh · STL (mm)';
-  regionTools?.refresh();thicknessTools?.refresh();surfaceFitTools?.refresh();workspacePanel?.refresh();
-  $('export-status').textContent=lastInfo?.surface_fit&&!lastInfo?.mesh?'Fitted CAD exports are available. Check units and orientation in your CAD application.':lastInfo?.stl?(lastInfo.stl_state==='closed'?'Closed STL available.':'STL available; check closure before printing.'):lastInfo?.mesh?'Surface STL available. This export keeps the current surface, including any holes.':'Generate a mesh to enable mesh exports.';
+  $('dl-stl').textContent=lastInfo?.stl&&lastInfo.stl_state==='closed'?'Printable mesh · STL (mm)':'Surface mesh · STL (mm)';
+  regionTools?.refresh();thicknessTools?.refresh();meshTools?.refresh();workspacePanel?.refresh();
+  $('export-status').textContent=lastInfo?.stl?(lastInfo.stl_state==='closed'?'Closed STL available.':'STL available; check closure before printing.'):lastInfo?.mesh?'Surface STL available. This export keeps the current surface, including any holes.':'Generate a mesh to enable mesh exports.';
+}
+
+function closeBefore(){
+  if(!beforeView&&!baseReview&&!reviewLoading)return;
+  reviewEpoch++;
+  if(beforeView){scene.remove(beforeView);beforeView.geometry.dispose();beforeView.material.dispose();}
+  beforeView=null;comparisonKind=null;baseReview=null;reviewLoading=false;
+  busy=false;showWhich();updateTools();status('Current scan · editing enabled');
+}
+function updateBaseReviewTools(){
+  const active=comparisonKind==='review'&&!!baseReview;
+  $('base-review-actions').hidden=!active;
+  const ready=active&&!reviewLoading&&lastInfo?.phase==='done'&&baseReview.name===lastInfo.name&&baseReview.version===lastInfo.version;
+  for(const id of ['base-review-area','base-review-focus','base-review-keep','base-review-remove','base-review-keep-all','base-review-close'])$(id).disabled=!ready;
+  $('base-review-prev').disabled=!ready||baseReview.index===0;
+  $('base-review-next').disabled=!ready||baseReview.index===baseReview.areas.length-1;
+  if(!active)return;
+  const select=$('base-review-area'),signature=baseReview.areas.map(a=>a.id).join(',');
+  if(select.dataset.signature!==signature){
+    select.replaceChildren();baseReview.areas.forEach((area,index)=>{const option=document.createElement('option');option.value=String(index);option.textContent=`Area ${index+1} · ${area.points.toLocaleString()} points`;select.append(option);});
+    select.dataset.signature=signature;
+  }
+  select.value=String(baseReview.index);
+  const area=baseReview.areas[baseReview.index];
+  $('base-review-help').textContent=`Pink: area ${baseReview.index+1} of ${baseReview.areas.length} · ${area.points.toLocaleString()} points. Keep it as part of the model, or remove it as base.`;
+  $('base-review-keep-all').textContent=`Keep all ${baseReview.areas.length} remaining areas`;
+}
+async function startBaseReview(index=0){
+  if(busy&&comparisonKind!=='review')return;
+  closeBefore();
+  if(lastInfo?.phase!=='done'||!lastInfo?.before)return;
+  const snapshot=lastInfo,epoch=++reviewEpoch;busy=true;reviewLoading=true;updateTools();status('Loading uncertain areas…');
+  try{
+    const result=await host('base-review.json?'+new URLSearchParams({name:snapshot.name,version:snapshot.version}));
+    if(epoch!==reviewEpoch)return;
+    if(lastInfo?.name!==snapshot.name||lastInfo?.version!==snapshot.version||lastInfo?.phase!=='done')throw Error('The scan changed. Review again.');
+    if(!result.areas.length){busy=false;reviewLoading=false;updateTools();status('All uncertain base areas are resolved.');return;}
+    baseReview={name:snapshot.name,version:snapshot.version,areas:result.areas,index:Math.min(index,result.areas.length-1)};
+    await loadBaseReviewArea(baseReview.index);
+  }catch(e){if(epoch!==reviewEpoch)return;baseReview=null;comparisonKind=null;busy=false;reviewLoading=false;updateTools();status(e.message,true);}
+}
+async function loadBaseReviewArea(index){
+  if(!baseReview||!Number.isInteger(index)||index<0||index>=baseReview.areas.length)return;
+  const snapshot=baseReview,area=snapshot.areas[index],epoch=++reviewEpoch;
+  busy=true;reviewLoading=true;comparisonKind='review';clearLasso();closeCrop();updateTools();status(`Loading area ${index+1}…`);
+  try{
+    const response=await fetch('base-review.bin?'+new URLSearchParams({name:snapshot.name,version:snapshot.version,region:area.id}));
+    if(!response.ok)throw Error('The review area changed. Review the scan again.');
+    const buf=await response.arrayBuffer();if(epoch!==reviewEpoch)return;
+    if(lastInfo?.name!==snapshot.name||lastInfo?.version!==snapshot.version||lastInfo?.phase!=='done')throw Error('The scan changed. Review again.');
+    const [n]=new Uint32Array(buf,0,2);if(!n)throw Error('This area has no retained points; review again.');
+    const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.BufferAttribute(new Float32Array(buf,8,n*3),3));
+    const colour=new Float32Array(n*3);for(let i=0;i<n;i++)colour.set([1,.25,.55],i*3);
+    geometry.setAttribute('color',new THREE.BufferAttribute(colour,3));
+    if(beforeView){scene.remove(beforeView);beforeView.geometry.dispose();beforeView.material.dispose();}
+    beforeView=new THREE.Points(geometry,material.clone());beforeView.material.size*=1.8;beforeView.material.depthTest=false;beforeView.renderOrder=10;
+    scene.add(beforeView);baseReview.index=index;reviewLoading=false;showWhich();updateTools();
+    status('Pink area selected · choose Keep as model or Remove as base · Undo is available');
+  }catch(e){if(epoch!==reviewEpoch)return;closeBefore();status(e.message,true);}
+}
+async function decideBaseReview(decision,all=false){
+  if(!baseReview||comparisonKind!=='review'||reviewLoading||lastInfo?.phase!=='done')return;
+  const snapshot=baseReview,index=snapshot.index,area=snapshot.areas[index];
+  if(snapshot.name!==lastInfo.name||snapshot.version!==lastInfo.version){closeBefore();status('The scan changed. Review it again.',true);return;}
+  closeBefore();
+  const message=await cleanupAction('base-review-'+decision,{region:all?'all':area.id},{name:snapshot.name,version:snapshot.version});
+  if(message&&lastInfo?.name===snapshot.name)await startBaseReview(index);
+}
+$('base-review-area').onchange=()=>{if(!reviewLoading)return loadBaseReviewArea(Number($('base-review-area').value));};
+$('base-review-prev').onclick=()=>{if(baseReview&&!reviewLoading)return loadBaseReviewArea(baseReview.index-1);};
+$('base-review-next').onclick=()=>{if(baseReview&&!reviewLoading)return loadBaseReviewArea(baseReview.index+1);};
+$('base-review-focus').onclick=()=>{
+  if(!beforeView||comparisonKind!=='review'||reviewLoading)return;
+  beforeView.geometry.computeBoundingBox();const box=beforeView.geometry.boundingBox,center=box.getCenter(new THREE.Vector3());
+  const direction=camera.position.clone().sub(controls.target).normalize();
+  camera.position.copy(center).addScaledVector(direction,Math.max(.025,box.getSize(new THREE.Vector3()).length()*2));controls.target.copy(center);controls.update();
+};
+$('base-review-keep').onclick=()=>decideBaseReview('keep');
+$('base-review-remove').onclick=()=>decideBaseReview('remove');
+$('base-review-keep-all').onclick=()=>decideBaseReview('keep',true);
+$('base-review-close').onclick=()=>closeBefore();
+async function showPreparationComparison(kind){
+  if(kind==='review'){if(comparisonKind==='review'){closeBefore();return;}return startBaseReview();}
+  if(beforeView){const same=comparisonKind===kind;closeBefore();if(same)return;}
+  if(busy||lastInfo?.phase!=='done'||!lastInfo?.before)return;
+  const snapshot=lastInfo;busy=true;clearLasso();closeCrop();updateTools();
+  try{
+    const response=await fetch((kind==='review'?'base-review.bin?':'before.bin?')+new URLSearchParams({name:snapshot.name,version:snapshot.version}));
+    if(!response.ok)throw Error('The scan changed. Reload before comparing.');
+    const buf=await response.arrayBuffer();
+    if(lastInfo?.name!==snapshot.name||lastInfo?.version!==snapshot.version)throw Error('The scan changed. Compare again.');
+    const [n]=new Uint32Array(buf,0,2),rgb=new Uint8Array(buf,8+n*12,n*3);
+    const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.BufferAttribute(new Float32Array(buf,8,n*3),3));
+    geometry.setAttribute('color',new THREE.BufferAttribute(Float32Array.from(rgb,(v,i)=>kind==='review'?[1,.25,.55][i%3]:v/255),3));
+    comparisonKind=kind;beforeView=new THREE.Points(geometry,material.clone());if(kind==='review'){beforeView.material.size*=1.8;beforeView.material.depthTest=false;beforeView.renderOrder=10;}scene.add(beforeView);showWhich();
+    status(kind==='review'?'Pink: uncertain base areas retained for your review · read-only':'Before automatic cleanup · point cloud · read-only comparison');
+  }catch(e){busy=false;status(e.message,true);}
+  updateTools();
+}
+$('preparation-before').onclick=()=>showPreparationComparison('before');
+$('preparation-review').onclick=()=>showPreparationComparison('review');
+$('preparation-undo').onclick=()=>cleanupAction('restore-preparation');
+$('preparation-run').onclick=()=>cleanupAction(lastInfo?.session?.preparation?.active?'reprepare':'prepare');
+$('preparation-base').onclick=()=>runAction('base-on','restoring the base');
+
+let displayScan = null;
+function rememberDisplay() {
+  if (!lastInfo?.name) return;
+  try { localStorage.setItem('tribuutscan.display.' + lastInfo.name, JSON.stringify({shape: $('show').value, colour: $('mode').value})); }
+  catch {} // Storage may be unavailable; displaying the saved mesh still works.
+}
+function restoreDisplay(info) {
+  if (displayScan === info.name) return;
+  const sameDocument = displayScan && info.editing?.source === displayScan;
+  displayScan = info.name;
+  if (sameDocument) return;
+  let preference = null;
+  try { preference = JSON.parse(localStorage.getItem('tribuutscan.display.' + info.name)); } catch {}
+  const shape = preference?.shape;
+  $('show').value = shape === 'cloud' || ['mesh','solid','thickened'].includes(shape) && info[shape] ? shape : info.mesh ? 'mesh' : 'cloud';
+  if (['rgb','grey','blue','green','coverage','seen','height'].includes(preference?.colour)) $('mode').value = preference.colour;
 }
 
 async function poll() {
@@ -431,12 +585,13 @@ async function poll() {
     const response = await fetch("info.json");
     if (!response.ok) throw new Error("could not load scan info");
     const info = await response.json();
+    if(beforeView&&lastInfo&&(info.name!==lastInfo.name||info.version!==lastInfo.version||info.phase!=='done'))closeBefore();
     if(tool==='frames'&&!busy&&$('frame-editor').dataset.scan!==info.name){$('frame-editor').dataset.scan=info.name;$('frame-editor').removeAttribute('srcdoc');$('frame-editor').src='/frames?embedded=1&scan='+encodeURIComponent(info.name);}
     if(islandPreview&&(islandPreview.name!==info.name||islandPreview.version!==info.version||islandPreview.mesh!==info.mesh))clearIslandPreview();
     if(lastInfo&&lastInfo.name!==info.name&&info.editing?.source!==lastInfo.name){
       framed=false;cloudKey=null;clearLasso();for(const kind in shapes){dropShape(kind);shapes[kind].version=null;}
     }
-    lastInfo=info;session = info.session || {};
+    restoreDisplay(info);lastInfo=info;session = info.session || {};
     updateTools();
     const piece = updatePieces(info);
     const key = JSON.stringify([pieceScan, piece?.id ?? null, piece?.version ?? info.version]);
@@ -475,7 +630,7 @@ async function poll() {
       $("empty").classList.toggle("show", data.n === 0);
     }
     if(key===cloudKey)renderedModel={name:info.name,version:info.version};
-    $("dl-ply").classList.toggle("later", info.phase === "paused" || !$("piece-picker").hidden);
+    $("dl-ply").classList.toggle("later", busy || info.phase === "paused" || !$("piece-picker").hidden);
     $("dl-mesh").classList.toggle("later", !info.mesh);
     $("dl-stl").title = !info.stl ? (info.mesh ? "mm, current surface; may contain holes" : "Generate a surface mesh first")
       : info.stl_state === "closed" ? "mm, closed, for slicers"
@@ -492,7 +647,7 @@ async function poll() {
         if (!(await loadMesh(kind))) continue;
         shape.version = info[kind];
         reloaded = true;
-        if (kind === "mesh"&&desiredMesh) { $("show").value = "mesh";desiredMesh=false;showWhich(); }
+        if (kind === "mesh"&&desiredMesh) { $("show").value = "mesh";desiredMesh=false;rememberDisplay();showWhich(); }
       } else if (!info[kind] && shape.obj) {
         dropShape(kind); shape.version = null;
         if ($("show").value === kind) $("show").value = "cloud";
@@ -512,9 +667,9 @@ $("mode").addEventListener("change", () => {
   if (points) points.geometry.setAttribute("color", new THREE.BufferAttribute(colours(), 3));
   for (const kind in shapes)
     if (shapes[kind].obj) shapes[kind].obj.geometry.setAttribute("color", new THREE.BufferAttribute(meshColours(kind), 3));
-  coverageLegend();
+  coverageLegend();rememberDisplay();
 });
-$("show").addEventListener("change",()=>{desiredMesh=false;showWhich();});
+$("show").addEventListener("change",()=>{desiredMesh=false;rememberDisplay();showWhich();});
 $("piece").addEventListener("change", () => {
   selectedPiece = Number($("piece").value);
   pieceEpoch++;
@@ -571,6 +726,7 @@ $('frame-editor').addEventListener('load',()=>{
  }
 });
 function selectTool(name,focus=false){
+  if(beforeView||baseReview||reviewLoading){closeBefore();}
   tool=name;
   for(const tab of document.querySelectorAll('[data-tool]')){
     const active=tab.dataset.tool===name;tab.setAttribute('aria-selected',String(active));tab.tabIndex=active?0:-1;if(active&&focus)tab.focus();
@@ -678,8 +834,8 @@ $('island-apply').onclick=async()=>{
  await cleanupAction('remove-islands',{min_triangles:result.min_triangles,mesh_hash:result.mesh_hash});
 };
 
-async function cleanupAction(operation,rule=null){
-  if(busy)return;thicknessTools?.clear();surfaceFitTools?.clearPreview();clearIslandPreview();busy=true;updateTools();status('Saving cleanup…');
+async function cleanupAction(operation,rule=null,expected=null){
+  if(busy)return;thicknessTools?.clear();meshTools?.clear();clearIslandPreview();busy=true;updateTools();status('Saving cleanup…');
   const requestedCount=selectionCount;
   let committed=false;
   if(operation==='delete-region'&&selectionKeep&&points){
@@ -688,13 +844,14 @@ async function cleanupAction(operation,rule=null){
   }
   try{
     await editable();const name=lastInfo.name,version=lastInfo.version;
+    if(expected&&(expected.name!==name||expected.version!==version))throw Error('The reviewed scan changed. Review it again.');
     status(operation==='delete-region'?`Removing ${requestedCount.toLocaleString()} selected points · saving on the host…`:'Saving cleanup…');
     await savedCommand('edit-operation',{operation,rule});const message=await waitJob();committed=true;
     await waitRenderedChange(name,version);
-    deletePreview=null;clearLasso();status(message);
+    deletePreview=null;clearLasso();status(message);return message;
   }catch(error){
     if(!committed&&deletePreview&&renderedModel?.version===deletePreview.version)points?.geometry.setIndex(null);
-    deletePreview=null;clearLasso();status((committed?'Cleanup saved on the host. ':'')+error.message,true);
+    deletePreview=null;clearLasso();status((committed?'Cleanup saved on the host. ':'')+error.message,true);return '';
   }finally{busy=false;updateTools();}
 }
 $('edit-undo').onclick=()=>cleanupAction('undo');$('edit-redo').onclick=()=>cleanupAction('redo');
@@ -784,22 +941,24 @@ regionTools=installRegionTools({THREE,$,canvas,camera,controls,scene,
 thicknessTools=installThicknessTools({THREE,$,scene,
   state:()=>({lastInfo,busy,tool,points,shapes}),
   setBusy:value=>{busy=value;updateTools();},
-  prepare:()=>{surfaceFitTools?.clearPreview();clearLasso();clearIslandPreview();closeCrop();},
+  prepare:()=>{clearLasso();clearIslandPreview();closeCrop();},
   hideBase:()=>{if(points)points.visible=false;for(const shape of Object.values(shapes))if(shape.obj)shape.obj.visible=false;},
   restore:showWhich,
   showSaved:()=>{$('show').value='thickened';showWhich();},
   command:savedCommand,waitJob,host,status,
   action:cleanupAction
 });
-surfaceFitTools=installSurfaceFitTools({THREE,$,scene,camera,controls,
-  state:()=>({lastInfo,busy,tool,selectedRegion,points,shapes}),
+meshTools=installMeshTools({THREE,$,scene,
+  state:()=>({lastInfo,busy,tool}),
   setBusy:value=>{busy=value;updateTools();},
   prepare:()=>{thicknessTools?.clear();clearLasso();clearIslandPreview();closeCrop();},
   hideBase:()=>{if(points)points.visible=false;for(const shape of Object.values(shapes))if(shape.obj)shape.obj.visible=false;},
-  restore:showWhich,
-  showSaved:kind=>{$('show').value=kind;showWhich();},
-  open:()=>{selectTool('mesh');workspacePanel?.activate('mesh','fit');},
-  command:savedCommand,waitJob,host,status,action:cleanupAction
+  restore:showWhich,showMesh:()=>{$('show').value='mesh';showWhich();},
+  command:(operation,extra)=>savedCommand('edit-operation',{operation,...extra}),waitJob,host,status,
+  action:async(operation,rule)=>{
+    desiredMesh=operation==='mesh-tool-apply';const message=await cleanupAction(operation,rule);
+    if(message&&operation==='mesh-solid'){$('show').value='solid';rememberDisplay();showWhich();}
+  }
 });
 workspacePanel=installWorkspacePanel({$,
   state:()=>({lastInfo,busy,tool,data,selectedRegion,selectionCount}),
@@ -814,8 +973,8 @@ workspacePanel=installWorkspacePanel({$,
       if(!$('brush-finish').disabled)$('brush-finish').click();
       lasso=false;controls.enabled=true;controls.enableDamping=true;
     }
-    if(old==='fit')surfaceFitTools?.clearPreview();
     if(old==='thicken')thicknessTools?.clear();
+    if(old==='meshcare')meshTools?.clear();
     if(old==='islands')clearIslandPreview();
     if(old==='crop')closeCrop(false);
   }

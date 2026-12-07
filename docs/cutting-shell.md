@@ -7,10 +7,6 @@ CAD body. The original point cloud and surface mesh stay unchanged.
 
 ![Five-millimetre cutting-shell preview on a synthetic curved surface](images/thickness-preview.png)
 
-For a smooth fitted CAD skin instead of a faceted reference, use
-[Fit CAD surface](surface-fitting.md). It fits selected point-cloud regions and
-can offset the fitted face directly into smooth STEP.
-
 The [control panel](saved-controls.md) keeps thickness properties together, with
 Preview/Save shell/Cancel fixed below them.
 

@@ -12,7 +12,6 @@ const paths={
  regions:'<path d="M3 5h6l2 3h10v12H3Z"/><path d="m8 13 2 2 5-5"/>',
  restore:'<path d="M3 10a9 9 0 1 1 2 9M3 3v7h7"/>',
  mesh:'<path d="m3 18 8-15 10 15H3Zm0 0 9-6 9 6M11 3l1 9"/><circle cx="3" cy="18" r="1.5"/><circle cx="11" cy="3" r="1.5"/><circle cx="21" cy="18" r="1.5"/>',
- fit:'<path d="M3 5c6-6 12 6 18 0v14c-6 6-12-6-18 0ZM3 12c6-6 12 6 18 0M9 3v15M15 6v15"/>',
  thicken:'<path d="m3 8 9-5 9 5-9 5-9-5Zm0 5 9 5 9-5M3 18l9 5 9-5"/>',
  rebuild:'<path d="M20 7a9 9 0 0 0-15-2L2 8m0-6v6h6m-4 9a9 9 0 0 0 15 2l3-3m0 6v-6h-6"/>',
  statistics:'<path d="M4 20V4m0 16h17M8 16v-5m5 5V7m5 9V3"/>',
@@ -44,8 +43,8 @@ export function installWorkspacePanel(api){
   islands:{group:'cleanup',label:'Islands',icon:'islands',note:'Remove small disconnected mesh components'},
   regions:{group:'cleanup',label:'Regions',icon:'regions',note:'Store and recall reusable selections'},
   restore:{group:'cleanup',label:'Restore',icon:'restore',note:'Restore regions removed by geometric cleanup'},
+  meshcare:{group:'mesh',label:'Inspect / repair',icon:'statistics',note:'Inspect boundaries, repair small holes or simplify with protected edges'},
   build:{group:'mesh',label:'Build mesh',icon:'mesh',note:'Generate a surface from the saved scan'},
-  fit:{group:'mesh',label:'Fit CAD',icon:'fit',note:'Fit a smooth CAD patch to selected points'},
   thicken:{group:'mesh',label:'Thicken',icon:'thicken',note:'Create a closed cutting shell from the mesh'},
   rebuild:{group:'mesh',label:'Rebuild',icon:'rebuild',note:'Point spacing and alignment optimisation'},
  };
@@ -58,8 +57,8 @@ export function installWorkspacePanel(api){
   crop:[['crop-apply','Apply crop','check','primary'],['crop-cancel','Cancel','close']],
   regions:[['region-save','Store','save','primary'],['region-load','Select','regions'],['region-remove','Remove','remove','danger']],
   restore:[['cleanup-clear','Restore regions','restore','primary']],
-  build:[['build-apply','Generate mesh','mesh','primary']],
-  fit:[['fit-preview','Preview','preview'],['fit-apply','Save fit','save','primary'],['fit-cancel','Cancel','close']],
+  build:[['build-apply','Generate surface','mesh','primary'],['mesh-solid','Make solid','thicken']],
+  meshcare:[['mesh-tool-preview','Preview','preview'],['mesh-tool-apply','Apply','check','primary'],['mesh-tool-clear','Clear','close']],
   thicken:[['thickness-preview','Preview','preview'],['thickness-apply','Save shell','save','primary'],['thickness-cancel','Cancel','close']],
   rebuild:[['rebuild-apply','Rebuild points','rebuild','primary'],['rebuild-optimise','Optimise poses','align']],
  };
@@ -74,7 +73,7 @@ export function installWorkspacePanel(api){
   if(button.dataset.drawn!==text||!button.querySelector('svg')){button.innerHTML=icon(name)+`<span></span>`;button.querySelector('span').textContent=text;button.dataset.drawn=text;}
  }
  // The existing command handlers remain attached to these same button elements.
- const meshButton=document.querySelector('#panel-mesh [data-action="mesh"]');meshButton.id='build-apply';
+ const meshButton=document.querySelector('#panel-mesh [data-action="mesh-surface"]');meshButton.id='build-apply';
  const optimise=document.querySelector('#panel-mesh [data-action="optimise"]');optimise.id='rebuild-optimise';
  const spacing=document.createElement('label');spacing.textContent='Point spacing';
  const spacingChoice=document.createElement('select');spacingChoice.id='rebuild-spacing';
@@ -100,13 +99,13 @@ export function installWorkspacePanel(api){
  // Standard views are compact viewport commands, not separate task saves.
  for(const button of document.querySelectorAll('[data-direction]')){button.classList.add('view-command');markButton(button,null,button.dataset.direction);}
  markButton($('reset'),'Fit view','view');markButton($('edit-undo'),'Undo','undo');markButton($('edit-redo'),'Redo','redo');
- markButton($('fit-selected'),'Fit CAD','fit');markButton($('selection-store'),'Store region','regions');
- for(const [id,label,name] of [['fit-inspect','Inspect','view'],['fit-edit','Edit settings','fit'],['thickness-inspect','Inspect shell','view'],['copy-scan','Save separate copy','save']])markButton($(id),label,name);
+ markButton($('selection-store'),'Store region','regions');
+ for(const [id,label,name] of [['thickness-inspect','Inspect shell','view'],['copy-scan','Save separate copy','save']])markButton($(id),label,name);
  for(const tab of document.querySelectorAll('[data-tool]'))markButton(tab,null,{view:'view',frames:'frames',align:'align',cleanup:'brush',mesh:'mesh',export:'export'}[tab.dataset.tool]);
  const exportGroups=[];
  const downloadList=document.querySelector('#panel-export .downloads');
  const exportList=document.createElement('div');exportList.className='export-groups';
- for(const [title,ids] of [['Scan geometry',['dl-ply','dl-mesh','dl-stl','dl-solid']],['CAD & cutting tools',['dl-thickness-stl','dl-thickness-step','dl-fit-surface','dl-fit-body','dl-fit-stl']],['Image',['dl-png']]]){
+ for(const [title,ids] of [['Scan geometry',['dl-ply','dl-mesh','dl-stl','dl-solid']],['Cutting shell',['dl-thickness-stl','dl-thickness-step']],['Image',['dl-png']]]){
   const block=document.createElement('div');block.className='export-group';
   const heading=document.createElement('h3');heading.textContent=title;block.append(heading);
   const list=document.createElement('div');list.className='downloads';for(const id of ids)list.append($(id));block.append(list);exportList.append(block);exportGroups.push(block);
@@ -137,10 +136,10 @@ export function installWorkspacePanel(api){
   refresh();
  }
  // Actions that can be invoked from code also reveal their corresponding property panel.
- for(const [id,name] of [['cut-preview','cut'],['smooth-preview','smooth'],['island-preview','islands'],['fit-preview','fit'],['fit-edit','fit'],['thickness-preview','thicken']]){
+ for(const [id,name] of [['cut-preview','cut'],['smooth-preview','smooth'],['island-preview','islands'],['thickness-preview','thicken']]){
   $(id).addEventListener('click',()=>{if(active!==name)activate(tools[name].group,name);},true);
  }
- for(const id of ['cut-shape','cut-axis','fit-kind'])$(id).addEventListener('change',refresh);
+ for(const id of ['cut-shape','cut-axis'])$(id).addEventListener('change',refresh);
  $('selection-finish').onclick=()=>{api.finishSelection();refresh();};
  $('selection-store').onclick=()=>activate('cleanup','regions');
  for(const palette of Object.values(paletteGroups))palette.addEventListener('keydown',event=>{
@@ -151,9 +150,9 @@ export function installWorkspacePanel(api){
  });
  function exports(s){
   const info=s.lastInfo||{};
-  const available={'dl-ply':!!s.data?.n,'dl-mesh':!!info.mesh,'dl-stl':!!info.mesh||!!info.stl,'dl-solid':!!info.solid,'dl-thickness-stl':!!info.thickening,'dl-thickness-step':!!info.thickening?.step_available,'dl-fit-surface':!!info.surface_fit,'dl-fit-body':!!info.surface_fit?.body_available,'dl-fit-stl':!!info.surface_fit?.body_available,'dl-png':!!s.data?.n};
-  const formats={'dl-ply':'PLY','dl-mesh':'PLY','dl-stl':'STL','dl-solid':'PLY','dl-thickness-stl':'STL','dl-thickness-step':'STEP','dl-fit-surface':'STEP','dl-fit-body':'STEP','dl-fit-stl':'STL','dl-png':'PNG'};
-  const names={'dl-ply':'Point cloud','dl-mesh':'Surface mesh','dl-stl':info.stl?'Printable mesh':'Surface mesh','dl-solid':'Coloured solid','dl-thickness-stl':'Thickened scan','dl-thickness-step':'Thickened scan','dl-fit-surface':'Fitted CAD surface','dl-fit-body':'Smooth cutting body','dl-fit-stl':'Smooth cutting body','dl-png':'Current viewport'};
+  const available={'dl-ply':!!s.data?.n,'dl-mesh':!!info.mesh,'dl-stl':!!info.mesh||!!info.stl,'dl-solid':!!info.solid,'dl-thickness-stl':!!info.thickening,'dl-thickness-step':!!info.thickening?.step_available,'dl-png':!!s.data?.n};
+  const formats={'dl-ply':'PLY','dl-mesh':'PLY','dl-stl':'STL','dl-solid':'PLY','dl-thickness-stl':'STL','dl-thickness-step':'STEP','dl-png':'PNG'};
+  const names={'dl-ply':'Point cloud','dl-mesh':'Surface mesh','dl-stl':info.stl?'Printable mesh':'Surface mesh','dl-solid':'Coloured solid','dl-thickness-stl':'Thickened scan','dl-thickness-step':'Thickened scan','dl-png':'Current viewport'};
   for(const [id,on] of Object.entries(available)){$(id).hidden=!on;$(id).dataset.format=formats[id];$(id).textContent=names[id];}
   for(const group of exportGroups)group.hidden=[...group.querySelectorAll('button')].every(button=>button.hidden);
  }
@@ -173,8 +172,7 @@ export function installWorkspacePanel(api){
   $('cut-axis').closest('label').hidden=cutKind==='box';
   for(const coordinate of ['x','y','z']){const label=$('cut-'+coordinate).closest('label');label.hidden=cutKind==='plane'&&coordinate!==axis;label.firstChild.nodeValue=coordinate.toUpperCase()+(cutKind==='plane'?' offset · mm':'');}
   $('cut-x').closest('.coordinate-grid').style.gridTemplateColumns=cutKind==='plane'?'1fr':'repeat(3,minmax(0,1fr))';
-  for(const id of ['fit-controls','fit-smoothness'])$(id).closest('label').hidden=$('fit-kind').value==='plane';
-  $('fit-saved-result').hidden=!s.lastInfo?.surface_fit;$('thicken-saved-result').hidden=!s.lastInfo?.thickening;
+  $('thicken-saved-result').hidden=!s.lastInfo?.thickening;
   // Preserve dynamic interaction labels supplied by the brush and host modules.
   if(active==='brush')markButton($('brush-finish'),null,'check');
   exports(s);

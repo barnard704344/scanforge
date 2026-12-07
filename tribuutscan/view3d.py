@@ -28,7 +28,7 @@ FILES = {"/": ("index.html", "text/html"), "/three.module.min.js": ("three.modul
          "/OrbitControls.js": ("OrbitControls.js", "text/javascript"),
          "/region-tools.js": ("region-tools.js", "text/javascript"),
          "/thickness-tools.js": ("thickness-tools.js", "text/javascript"),
-         "/surface-fit-tools.js": ("surface-fit-tools.js", "text/javascript"),
+         "/mesh-tools.js": ("mesh-tools.js", "text/javascript"),
          "/workspace-panel.js": ("workspace-panel.js", "text/javascript"),
          "/workspace-panel.css": ("workspace-panel.css", "text/css")}
 PLY_TYPES = {"float": "<f4", "double": "<f8", "uchar": "u1", "ushort": "<u2", "int": "<i4", "uint": "<u4",
@@ -180,9 +180,18 @@ class FileSource:
                 rec = read_ply(self.ply)
                 self.payload = pack_cloud(rec)
                 session = json.loads(self.session.read_text()) if self.session.exists() else {}
+                session.pop("surface_fit", None)  # ignore retired feature metadata in older sessions
                 if "crop_axes" not in session:  # (saved before the crop box)
                     from . import cloud as cl
                     session["crop_axes"] = cl.saved_crop_axes(self.ply.parent, session).round(6).tolist()
+                preparation = session.get('preparation')
+                cells_path = self.ply.parent/'automatic-cleanup.npz'
+                if preparation and preparation.get('active') and cells_path.exists():
+                    from . import auto_cleanup
+                    with np.load(cells_path, allow_pickle=False) as cells:
+                        keys = cells['review_keys'] if 'review_keys' in cells else np.empty(0, np.int64)
+                    preparation['uncertain_base_points'] = int(auto_cleanup.review_mask(
+                        auto_cleanup.xyz(rec), dict(preparation, review_keys=keys)).sum())
                 from . import region_edit
                 session['saved_regions'] = [dict(id=v['id'], name=v['name']) for v in region_edit.regions(self.ply.parent)]
                 self.info = {"name": self.ply.parent.name, "points": len(rec), "session": session, "phase": "done"}
@@ -192,14 +201,13 @@ class FileSource:
             if marker.exists():
                 note = json.loads(marker.read_text())
                 cursor, revisions = note.get('cursor', -1), note.get('revisions', [])
-                editing = dict(source=note.get('source'), can_undo=cursor > 0,
+                editing = dict(source=note.get('source'), preparation_done=note.get('preparation_done', False), can_undo=cursor > 0,
                                can_redo=0 <= cursor < len(revisions)-1)
-            from . import thickness, surface_fit
-            fitted = surface_fit.available(self.ply.parent)
+            from . import thickness
             thickening = thickness.available(self.ply.parent)
-            return self.version, self.payload, dict(self.info, editing=editing, surface_fit=fitted,
-                                                  cloud_version=mesh_version(self.ply), fitted=fitted['version'] if fitted else None,
-                                                  **{'fitted-body':fitted['version'] if fitted and fitted.get('body_available') else None}, thickening=thickening,
+            return self.version, self.payload, dict(self.info, editing=editing,
+                                                  before=mesh_version(self.ply.parent / 'prepared-before.ply'), cloud_version=mesh_version(self.ply),
+                                                  thickening=thickening,
                                                   thickened=thickening['version'] if thickening else None, **mesh_versions(self.mesh_path()))
 
 
@@ -268,6 +276,37 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_error(404)
             return self.reply(json.dumps(dict(name=info['name'], version=str(version),
                                              regions=region_edit.regions(mesh.parent))).encode(), 'application/json')
+        if path in ('/before.bin', '/base-review.bin', '/base-review.json'):
+            mesh = self.source.mesh_path() if hasattr(self.source, 'mesh_path') else None
+            try:
+                params = parse_qs(query, keep_blank_values=True, max_num_fields=4)
+            except ValueError:
+                return self.send_error(400, 'Invalid comparison request')
+            allowed = {'name', 'version', 'region'} if path == '/base-review.bin' else {'name', 'version'}
+            if (mesh is None or info.get('phase') != 'done' or not info.get('before')
+                    or not set(params) <= allowed or any(len(v) != 1 for v in params.values())
+                    or params.get('name') != [info.get('name')] or params.get('version') != [str(version)]):
+                return self.send_error(409, 'The scan changed; reload before reviewing')
+            if path == '/before.bin':
+                rec = read_ply(mesh.parent / 'prepared-before.ply')
+            else:
+                from . import auto_cleanup
+                areas, rec, labels = auto_cleanup.review_areas(mesh.parent)
+                if saved_version(mesh.parent/'cloud.ply') != version:
+                    return self.send_error(409, 'The scan changed; review again')
+                if path == '/base-review.json':
+                    public = [{k:v for k,v in area.items() if not k.startswith('_')} for area in areas]
+                    return self.reply(json.dumps(dict(name=info['name'], version=str(version), areas=public,
+                        points=sum(a['points'] for a in areas))).encode(), 'application/json')
+                region = params.get('region', [None])[0]
+                if region is not None:
+                    area = next((a for a in areas if a['id'] == region), None)
+                    if area is None:
+                        return self.send_error(409, 'The review area changed; review again')
+                    rec = rec[labels == area['_label']]
+                else:
+                    rec = rec[labels >= 0]
+            return self.reply(pack_cloud(rec), 'application/octet-stream')
         if path == "/cloud.bin":
             return self.reply(payload, "application/octet-stream")
         if path == "/cloud.ply":  # the live scan's page too (it used to give 404 there)
@@ -292,22 +331,6 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(body, 'model/stl', f'{self.source.download_name()}-surface-mm.stl')
             except (ValueError, KeyError, OSError) as error:
                 return self.send_error(400, str(error))
-        if path in ('/fitted.bin', '/fitted-body.bin', '/fitted.step', '/fitted-body.step', '/fitted-body.stl', '/fitted.json'):
-            report = info.get('surface_fit')
-            try:
-                params = parse_qs(query,keep_blank_values=True,max_num_fields=2)
-                if (set(params) != {'name','version'} or params.get('name') != [info.get('name')]
-                        or not report or params.get('version') != [report['version']]):
-                    return self.send_error(409,'The fitted surface changed; refresh before downloading')
-                if path.startswith('/fitted-body') and not report.get('body_available'):
-                    return self.send_error(404)
-                if mesh is None:
-                    return self.send_error(404)
-                artifact=mesh.with_name(path[1:].replace('.bin','.ply'))
-                body=pack_mesh(artifact) if path.endswith('.bin') else artifact.read_bytes()
-                return self.reply(body,'application/octet-stream',None if path.endswith('.bin') else f"{info['name']}-{artifact.name}")
-            except (OSError,ValueError,KeyError):
-                return self.send_error(409,'The fitted surface changed; refresh before downloading')
         if path in ('/thickened.bin' , '/thickened.ply', '/thickened.stl', '/thickened.step'):
             report = info.get('thickening')
             try:

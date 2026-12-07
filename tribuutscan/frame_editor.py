@@ -114,8 +114,10 @@ def catalogue(directory):
             p = transforms[i] @ flip @ base[i] @ flip
             entry['position'] = p[:3,3].tolist()
     session=json.loads((Path(directory)/'session.json').read_text())
-    editable=session.get('mode')=='free' and not session.get('crop') and not (Path(directory)/'cleanup.json').exists()
-    return dict(signature=signature(directory),editable=editable,reason='' if editable else 'Frame rebuilds require an uncropped Head / free object scan before lasso cleanup.',rows=sorted(rows.values(),key=lambda row:row['index']),
+    from . import auto_cleanup
+    prepared=auto_cleanup.fixed(auto_cleanup.load(directory)) or (Path(directory)/'alignment-policies.npz').exists()
+    editable=not prepared and session.get('mode')=='free' and not session.get('crop') and not (Path(directory)/'cleanup.json').exists()
+    return dict(signature=signature(directory),editable=editable,reason='' if editable else 'Undo automatic cleanup before editing frames.' if prepared else 'Frame rebuilds require an uncropped Head / free object scan before lasso cleanup.',rows=sorted(rows.values(),key=lambda row:row['index']),
                 operations=len(policy(directory)))
 
 
@@ -163,13 +165,18 @@ def baseline(directory):
 
 
 def edit(directory,operation,value):
-    from . import cloud,mesh_exports
+    from . import cloud,mesh_exports,auto_cleanup
     directory=Path(directory)
     if not isinstance(value,dict) or value.get('signature') != signature(directory):
         raise ValueError('The frame selection changed; reload before rebuilding')
     session=json.loads((directory/'session.json').read_text())
     if session.get('mode') != 'free' or session.get('crop') or (directory/'cleanup.json').exists():
         raise ValueError('Edit frames on an uncropped Head / free object scan before lasso cleanup')
+    automatic=auto_cleanup.load(directory)
+    if (directory/'alignment-policies.npz').exists():
+        raise ValueError('Edit source frames before combining aligned sessions')
+    if auto_cleanup.fixed(automatic):
+        raise ValueError('Undo automatic cleanup before editing frame placement')
     base,merged,_,_=model(directory)
     if operation=='frame-reset':changes=[]
     else:
@@ -185,6 +192,9 @@ def edit(directory,operation,value):
     with baseline(directory) as source:
         scanner=cloud.Scanner.restore(source,log=lambda *_:None)
         try:
+            scanner.automatic=automatic
+            if session.get('preparation'):
+                scanner.stats['preparation']=session['preparation']
             flip=np.diag([1.,-1.,-1.,1.])
             corrected={i:flip@transforms[i]@flip@pose for i,pose in base.items()}
             scanner.poses=[(i,corrected.get(i,p)) for i,p in scanner.poses if enabled.get(i,False)]

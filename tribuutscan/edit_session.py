@@ -71,7 +71,10 @@ def clone(source, output, expected):
                 entry['rec'] = rec
             if changed:
                 session_path.write_text(json.dumps(session, indent=2))
-        write_meta(stage, dict(source=source.name, created=time.time(), revisions=[], cursor=-1))
+        parent_note = metadata(source)
+        write_meta(stage, dict(source=source.name, source_version=expected, created=time.time(), revisions=[], cursor=-1,
+                               preparation_done=bool(parent_note and parent_note.get('preparation_done')),
+                               base_cleanup_version=parent_note.get('base_cleanup_version', 0) if parent_note else 0))
         if alignment.version(source) != expected:
             raise ValueError('The source changed during copying')
         stage.rename(output)
@@ -147,12 +150,22 @@ def crop_saved(directory, operation, box=None):
     axes = np.asarray(axes, float)
     if axes.shape != (3, 3) or not np.isfinite(axes).all() or not np.allclose(axes @ axes.T, np.eye(3), atol=1e-4):
         raise ValueError('Invalid saved crop axes')
-    crop = None
+    crop = session.get('crop')
+    if operation == 'crop-off':
+        crop = None
     if operation == 'crop':
         bounds = np.asarray([] if box is None else box, float)
         if bounds.shape != (6,) or not np.isfinite(bounds).all() or (bounds[:3] >= bounds[3:]).any():
             raise ValueError('Crop needs six finite bounds in millimetres, with low below high')
         crop = dict(axes=axes.tolist(), lo=bounds[:3].tolist(), hi=bounds[3:].tolist())
+    from . import auto_cleanup
+    if not (directory / 'cloud_state.npz').exists() and (directory / auto_cleanup.BEFORE).exists():
+        session.update(crop=crop, crop_axes=axes.tolist())
+        if operation in ('base-off', 'base-on'):
+            session['remove_base'] = operation == 'base-off'
+        session_file.write_text(json.dumps(session, indent=2))
+        auto_cleanup.refilter_legacy(directory)
+        return 'Cleanup updated. Generate a new mesh when ready.'
     scanner = cloud.Scanner(session.get('preset', 'small'), mode=session.get('mode', 'still'),
                             remove_base=session.get('remove_base', True), log=lambda _: None)
     try:
@@ -164,6 +177,10 @@ def crop_saved(directory, operation, box=None):
         scanner.cloud = fused
         scanner.scene.load(json.loads((directory / 'scene.json').read_text()))
         scanner.crop = crop
+        from . import auto_cleanup
+        scanner.automatic = auto_cleanup.load(directory)
+        if operation in ('base-off', 'base-on'):
+            scanner.remove_base = operation == 'base-off'
         policy = directory / 'cleanup.json'
         rules = json.loads(policy.read_text()) if policy.exists() else []
         if not isinstance(rules, list) or len(rules) > 32:
@@ -174,11 +191,12 @@ def crop_saved(directory, operation, box=None):
         xyz, rgb, normals, seen, minimum = cloud.ply_arrays(filtered, scanner.poses,
                                                          min_seen=int(session.get('min_seen', cloud.MIN_SEEN)))
         pointcloud.write_ply(directory / 'cloud.ply', xyz, rgb, normals=normals, seen=seen)
-        session.update(crop=crop, crop_axes=axes.tolist(), points_kept=len(xyz), min_seen=minimum,
+        session.update(crop=crop, crop_axes=axes.tolist(), points_kept=len(xyz), min_seen=minimum, remove_base=scanner.remove_base,
                        cubes=len(filtered), cleanup_regions=len(scanner.cleanup))
         session_file.write_text(json.dumps(session, indent=2))
         mesh_exports.retire(directory)
-        return f'{"cropped" if crop else "crop cleared"}: {len(xyz):,} points. Generate a new mesh when ready.'
+        label = ('base removed' if scanner.remove_base else 'base restored') if operation in ('base-off', 'base-on') else ('cropped' if crop else 'crop cleared')
+        return f'{label}: {len(xyz):,} points. Generate a new mesh when ready.'
     finally:
         scanner.discard()
 
@@ -214,12 +232,20 @@ def edit(directory, operation, rule=None, box=None):
     with tempfile.TemporaryDirectory(prefix='.edit-work-', dir=directory.parent) as tmp:
         stage = Path(tmp)
         copy_files(directory, stage, reserve=2)
-        if operation.startswith('frame-'):
+        if operation in ('prepare', 'reprepare', 'restore-preparation'):
+            from . import auto_cleanup
+            if operation == 'reprepare':
+                auto_cleanup.restore(stage)
+            message = auto_cleanup.apply(stage) if operation in ('prepare', 'reprepare') else auto_cleanup.restore(stage)
+        elif operation in ('base-review-keep', 'base-review-remove'):
+            from . import auto_cleanup
+            message = auto_cleanup.decide_review(stage, operation.removeprefix('base-review-'), rule)
+        elif operation.startswith('frame-'):
             from . import frame_editor
             message = frame_editor.edit(stage, operation, rule)
-        elif operation == 'fit-surface':
-            from . import surface_fit
-            message = surface_fit.apply(stage, rule)
+        elif operation in ('mesh-tool-apply', 'mesh-solid'):
+            from . import mesh_tools
+            message = mesh_tools.apply(stage, rule) if operation == 'mesh-tool-apply' else mesh_tools.make_solid(stage)
         elif operation == 'thicken':
             from . import thickness
             message = thickness.apply(stage, rule)
@@ -231,7 +257,7 @@ def edit(directory, operation, rule=None, box=None):
             message = islands.apply(stage, rule)
         elif operation == 'delete-region':
             message = delete_region(stage, rule)
-        elif operation in ('crop', 'crop-off') and (stage / 'cloud_state.npz').is_file():
+        elif operation in ('crop', 'crop-off', 'base-off', 'base-on') and ((stage / 'cloud_state.npz').is_file() or (stage / 'prepared-before.ply').is_file()):
             message = crop_saved(stage, operation, box)
         else:
             if operation in ('optimise', 'detail', 'small', 'medium', 'large') and (stage / 'frame-edits.json').exists():
@@ -273,7 +299,10 @@ def edit(directory, operation, rule=None, box=None):
 
 def main():
     spec = json.load(sys.stdin)
-    if spec['operation'] == 'copy':
+    if spec['operation'] == 'prepare-open':
+        from . import auto_cleanup
+        auto_cleanup.prepare(spec['source'], spec.get('output'), spec.get('version'))
+    elif spec['operation'] == 'copy':
         clone(spec['source'], spec['output'], spec['version'])
     else:
         edit(spec['directory'], spec['operation'], spec.get('rule'), spec.get('box'))

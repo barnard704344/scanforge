@@ -171,7 +171,7 @@ def scan_frames(scanner, which="merged", check=None, yuyv=False):
             if end is not None and index >= end:
                 break
             if index in poses:
-                yield frame, poses[index], scanner.labels.get(index)
+                yield {**frame, '_scan_index':index}, poses[index], scanner.labels.get(index)
 
 
 def check_camera(directory, force=False):
@@ -224,7 +224,7 @@ def scan_bounds(scanner, margin_mm=20.0):
     return xyz.min(0) - margin_mm, xyz.max(0) + margin_mm
 
 
-def fuse(items, voxel_mm=VOXEL_MM, trunc_voxels=TRUNC_VOXELS, log=print, bounds=None):
+def fuse(items, voxel_mm=VOXEL_MM, trunc_voxels=TRUNC_VOXELS, log=print, bounds=None, source_mask=None):
     """An Engine with every (frame, pose, mask) of `items` fused, and ms per frame by step. With `bounds`
     the GPU engine may take it (open_engine)."""
     engine, pinhole, on_gpu = None, Pinhole(), False
@@ -234,7 +234,7 @@ def fuse(items, voxel_mm=VOXEL_MM, trunc_voxels=TRUNC_VOXELS, log=print, bounds=
         if engine is None:  # after the first frame: its recording set the depth mode (the window)
             size = frame["depth"].shape[::-1]
             engine = open_engine(pinhole.K, size, voxel_mm, trunc_voxels, CAMERA.window_mm[1] + 20, bounds, log)
-            if hasattr(engine, "set_camera") and "yuyv" in frame and CAMERA.colour is not None:
+            if source_mask is None and hasattr(engine, "set_camera") and "yuyv" in frame and CAMERA.colour is not None:
                 engine.set_camera(CAMERA, pinhole.index)  # the GPU prepares the frames itself
                 on_gpu = True
         t1 = time.perf_counter()
@@ -246,6 +246,12 @@ def fuse(items, voxel_mm=VOXEL_MM, trunc_voxels=TRUNC_VOXELS, log=print, bounds=
             if "yuyv" in frame and "color" not in frame:
                 frame = {**frame, "color": yuyv_to_rgb(frame["yuyv"], *frame["depth"].shape[::-1])}
             depth, rgb = frame_images(frame, mask)
+            if source_mask is not None:
+                vv,uu=np.nonzero(depth)
+                points=CAMERA.backproject(uu,vv,depth[vv,uu])
+                world=points@pose[:3,:3].T+pose[:3,3]*1000
+                accepted=source_mask(frame['_scan_index'],world)
+                depth[vv[~accepted],uu[~accepted]]=0
             depth, rgb = pinhole(depth), pinhole(rgb)
             t2 = time.perf_counter()
             engine.integrate(depth, rgb, pose)
@@ -293,8 +299,13 @@ def fuse_scan(directory, which="merged", voxel_mm=VOXEL_MM, trunc_voxels=TRUNC_V
     else:
         scanner.flush()
     bounds = scan_bounds(scanner)
-    engine, ms = fuse(scan_frames(scanner, which, lambda: check_camera(directory, force), yuyv=bounds is not None),
-                      voxel_mm, trunc_voxels, log, bounds)
+    from . import alignment_masks
+    masker=alignment_masks.Masker(scanner.alignment_policies) if getattr(scanner,'alignment_policies',None) else None
+    try:
+        engine, ms = fuse(scan_frames(scanner, which, lambda: check_camera(directory, force), yuyv=bounds is not None),
+                          voxel_mm, trunc_voxels, log, bounds, source_mask=masker.keep if masker else None)
+    finally:
+        if masker:masker.close()
     t1 = time.time()
     try:
         vertices, triangles, colours = extract(engine, scanner.output_mask, min_weight)
@@ -354,6 +365,10 @@ def printing_planes(scanner, vertices):
         return planes
     if not scanner.remove_base or scanner.scene.mode != "still":
         return planes
+    automatic = getattr(scanner, 'automatic', None)
+    if automatic and automatic.get('active') and automatic.get('support_plane'):
+        normal, offset = automatic['support_plane']
+        return planes + [(np.asarray(normal, float), float(offset))]
     if scanner.scene.plane is not None:
         return planes + [scanner.scene.plane]
     axis = scanner.turn_axis()
@@ -377,6 +392,12 @@ def make_mesh(directory, which="merged", voxel_mm=VOXEL_MM, min_weight=MIN_WEIGH
         try:
             v, t, c, report["solid"] = solid.close(vertices, triangles, colours, printing_planes(scanner, vertices))
             printable = (v, t, c) if report["solid"]["edges_closed"] else None
+            if printable is not None and getattr(scanner, 'automatic', None):
+                from . import auto_cleanup
+                if not (auto_cleanup.keep(v, scanner.automatic) & auto_cleanup.base_keep(v, scanner.automatic, scanner.remove_base)).all():
+                    printable = None
+                    report['solid']['edges_closed'] = False
+                    report['solid']['note'] = 'Solid reconstruction crossed automatic cleanup; exported the cleaned open surface instead'
             if printable is not None and scanner.cleanup:
                 from . import cleanup
                 if not cleanup.keep(v, scanner.cleanup).all():

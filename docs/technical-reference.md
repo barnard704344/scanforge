@@ -97,10 +97,10 @@ All captures and local state live beneath the checkout's ignored `captures/`.
 | `*-scan/session.json` | Scan settings, camera/range identity, statistics and source references |
 | `keyframes.npz`, `merged.npz`, `scene.json` | Supporting data for restore and processing |
 | `frame_poses.txt`, `track.csv`, `labels.npz` | Pose history, tracking outcomes and frame masks when produced |
+| `*-aligned-*-scan/alignment-policies.npz` | Owned per-source cleanup and visible-surface support masks for raw-frame fusion |
 | `*-aligned-*-scan/alignment.json` | Sources, source versions and rigid transform for a new combined full session |
 | `*-edit-*-scan/.editing.json` | Editing-copy identity and history state; original capture remains separate |
 | `*-edit-*-scan/.edit-history/` | Persistent snapshots: six states, allowing up to five undo steps |
-| `fitted.step`, `fitted.ply`, `fitted-error.ply`, `fitted-body.*`, `fitted.json` | Fitted CAD patch, optional smooth cutting solid, sampled errors and model/report |
 | `thickened.ply`, `.stl`, `.step`, `.json` | Source-bound cutting shell, optional faceted CAD solid and validation report |
 | `regions.json` | Named geometric selections; independent of deletion policy |
 | `cleanup.json` | Lasso, brush and primitive deletion rules, used when rebuilding point and mesh output |
@@ -109,6 +109,9 @@ All captures and local state live beneath the checkout's ignored `captures/`.
 | `mesh.stl` | STL export in millimetres; may be an open surface if solid closure fails |
 | `solid.ply` | Coloured closed-solid export, in metres, when successful |
 | `mesh.json` | Mesh-generation report, including closure outcome when produced |
+| `automatic-cleanup.json`, `automatic-cleanup.npz`, `prepared-before.ply` | Preparation report, persistent base/fragment/review policies and original point-cloud comparison |
+| `alignment.json`, `alignment-policies.npz` | Combined-session provenance and owned per-source cleanup snapshots for raw-frame fusion |
+| `mesh-tools.json`, `mesh-repairs.npz` | Applied mesh-tool report and repair-triangle provenance |
 | `.cancelled/` | Legacy recovery data from older versions; new cancellations delete the current take and its raw recordings |
 | `factory.json`, `calibration.json`, `calib/` | Local calibration data |
 | `.webapp.json` | Private launcher/pairing session information |

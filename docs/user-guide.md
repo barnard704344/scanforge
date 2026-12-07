@@ -26,7 +26,7 @@ Without uv, an alternative environment setup is:
 
 ```sh
 python3 -m venv .venv
-.venv/bin/pip install -e ".[scan,gpu]"
+.venv/bin/pip install -e ".[scan,gpu,mesh-tools]"
 .venv/bin/python -m tribuutscan.webapp
 ```
 
@@ -50,6 +50,35 @@ Run these from the checkout:
 
 The launcher calls system Python. Running `.venv/bin/python -m tribuutscan.webapp`
 accepts the same options and uses the environment explicitly.
+
+## Updating a local installation
+
+Git contains the application source, browser assets, regression checks, dependency
+lockfile and documentation. Each scanner host runs its own checkout locally.
+Close its running host before updating, then run these commands in that checkout:
+
+```sh
+git pull --ff-only
+uv sync --all-extras
+python3 tools/install-shortcuts.py
+```
+
+Without uv, replace the sync command with
+`.venv/bin/python -m pip install -e '.[scan,gpu,mesh-tools]'` in the existing
+environment. The lockfile is used by uv; pip resolves the declared requirements.
+
+Launch **triBUUTSCAN** from the application menu or desktop. The shortcuts start
+this machine's application and open its local browser interface. They do not
+connect to another scanner PC. The installer resolves the local checkout path;
+rerun it after moving the checkout. Use `--no-desktop` for a menu entry only.
+Some desktops require **Allow Launching** on first use. No administrator access
+or Git hook is needed. Existing host USB rules still apply; install those rules
+on a new scanner host using the README. Optional OpenGR is built separately with
+`bash tools/build-opengr.sh` on each host; Git does not distribute its binary.
+
+Raw recordings, scans, generated meshes, virtual environments and build outputs
+remain local and ignored by Git. Pulling code does not transfer scans. Keep their
+referenced source recordings together when copying scan sessions between hosts.
 
 ## Connect another device
 

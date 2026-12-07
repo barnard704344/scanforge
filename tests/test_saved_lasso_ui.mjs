@@ -18,7 +18,7 @@ function fixture(){
  const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.BufferAttribute(xyz,3));
  const context={THREE,console,setTimeout,Date,Promise,canvas,camera,points:new THREE.Points(geometry,new THREE.PointsMaterial()),
   data:{n:3,xyz},lastInfo:{name:'source-scan',version:'v1',phase:'done',editing:{}},renderedModel:{name:'source-scan',version:'v1'},
-  regionTools:null,thicknessTools:null,surfaceFitTools:null,controls:{enabled:true,enableDamping:true,update(){}},busy:false,lasso:false,lassoPointer:null,selectedRegion:null,stroke:[],selectionKeep:null,selectionCount:0,deletePreview:null,desiredMesh:true,cloudKey:'v1',
+  regionTools:null,thicknessTools:null,meshTools:null,controls:{enabled:true,enableDamping:true,update(){}},busy:false,lasso:false,lassoPointer:null,selectedRegion:null,stroke:[],selectionKeep:null,selectionCount:0,deletePreview:null,desiredMesh:true,cloudKey:'v1',
   $:element,clearIslandPreview(){},colours:()=>new Float32Array(9),updateTools(){},showWhich(){},status(message,error=false){messages.push({message,error});},
   closeCrop(){context.cropPreviewClosed=true;},editable:async()=>{},host:async()=>({revision:1,instance:'test'}),savedCommand:async()=>{},waitJob:async()=>'',window:{addEventListener(){}},messages};
  vm.createContext(context);vm.runInContext(source,context);

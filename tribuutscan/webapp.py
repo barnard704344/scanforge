@@ -35,13 +35,13 @@ realtime_threads()
 import numpy as np
 
 from . import controller as core
-from . import alignment, alignment_refine, cleanup, calib, frames, gpu, livescan, scan_library, view3d, islands, frame_editor
+from . import alignment, alignment_refine, alignment_auto, cleanup, calib, frames, gpu, livescan, scan_library, view3d, islands, frame_editor
 from .image import write_png
 
 WEB = Path(__file__).parent / 'web'
 # Host-local RPC must never send scan data or its internal key to an environment proxy.
 urlopen = build_opener(ProxyHandler({})).open
-ACTIONS = {'optimise', 'detail', 'small', 'medium', 'large', 'mesh', 'base-off', 'base-on', 'crop', 'crop-off'}
+ACTIONS = {'optimise', 'detail', 'small', 'medium', 'large', 'mesh', 'mesh-surface', 'base-off', 'base-on', 'crop', 'crop-off'}
 SETTINGS = {'scene_mode': ('still', 'free'), 'preset': ('detail', 'small', 'medium', 'large'), 'keep_raw': bool, 'remove_base': bool,
             'mesh_after': bool, 'countdown': bool, 'record_rate': tuple(core.RECORD_RATES),
             'hold_depth': bool,
@@ -243,9 +243,9 @@ class Service:
         self.alignment_output = None
         self.refinement = None
         self.island_preview = None
-        self.fit_preview = None
-        self.fit_cache = tempfile.TemporaryDirectory(prefix='tribuutscan-surface-fit-')
         self.thickness_preview = None
+        self.mesh_tools_preview = None
+        self.mesh_tools_cache = tempfile.TemporaryDirectory(prefix='tribuutscan-mesh-tools-')
         self.thickness_cache = tempfile.TemporaryDirectory(prefix='tribuutscan-thickness-')
         self.last_job_failed = False
         self.instance = secrets.token_hex(8)
@@ -288,7 +288,7 @@ class Service:
         self.model_server.shutdown()
         self.model_server.server_close()
         self.thickness_cache.cleanup()
-        self.fit_cache.cleanup()
+        self.mesh_tools_cache.cleanup()
 
     def run(self):
         try:
@@ -519,16 +519,29 @@ class Service:
             return alignment.fit(data.get('reference_points'), data.get('moving_points'))
         if action == 'alignment-save':
             return self.save_alignment(data)
-        if action == 'alignment-refine':
-            return self.refine_alignment(data)
+        if action in ('alignment-refine', 'alignment-auto'):
+            return self.refine_alignment(data, automatic=action == 'alignment-auto')
         if action == 'open':
-            if app and (app.scan_state not in ('idle', 'disconnected') or app.rec['recorder'] or app.job['process']):
+            if app and (app.scan_state not in ('idle', 'disconnected') or app.rec['recorder'] or app.job['process'] or app.switching['busy']):
                 raise Conflict('Finish scanning and recording before opening a saved scan')
             if self.processing:
                 raise Conflict('Wait for processing to finish')
-            self.model.file = view3d.FileSource(scan_directory(data.get('name')))
+            from . import auto_cleanup, edit_session
+            path = scan_directory(data.get('name'))
+            note = edit_session.metadata(path)
+            if not self.demo and not note:
+                path = auto_cleanup.working_copy(path, self.library.trashed_names()) or path
+                note = edit_session.metadata(path)
+            self.model.file = view3d.FileSource(path)
             self.model_url = self.empty_url
-            return
+            if self.demo or note and (not note.get('preparation_done') or note.get('base_cleanup_version', 0) >= 2 or not auto_cleanup.needs_upgrade(path)):
+                return dict(output=path.name, preparing=False)
+            out = None if note else frames.CAPTURES / (time.strftime('%Y%m%d-%H%M%S') + '-edit-' + secrets.token_hex(4) + '-scan')
+            spec = dict(operation='prepare-open', source=str(path), version=alignment.version(path))
+            if out is not None:
+                spec['output'] = str(out)
+            result = self.saved_job('tribuutscan.edit_session', spec, out)
+            return dict(result, preparing=True)
         if action == 'live':
             if self.processing:
                 raise Conflict('Wait for processing to finish')
@@ -648,7 +661,7 @@ class Service:
         spec = dict(reference=str(a), moving=str(b), output=str(out), transform=matrix, versions=versions)
         return self.saved_job('tribuutscan.alignment', spec, out)
 
-    def refine_alignment(self, data):
+    def refine_alignment(self, data, automatic=False):
         app = self.controller
         if self.demo or self.processing or app and (app.scan_state not in ('idle', 'disconnected')
                 or app.rec['recorder'] or app.job['process'] or app.switching['busy']):
@@ -659,20 +672,22 @@ class Service:
         versions = [alignment.version(a), alignment.version(b)]
         if data.get('versions') != versions:
             raise Conflict('A source scan changed; reload both scans')
-        matrix = alignment.rigid(data.get('transform')).tolist()
+        matrix = None if automatic else alignment.rigid(data.get('transform')).tolist()
         distance, region = alignment_refine.settings(data.get('max_distance_mm', 10), data.get('region'))
-        alignment.compatible(a, b)
+        engine, overlap = alignment_auto.settings(data.get('engine', 'auto'), data.get('overlap', .4))
+        alignment.readable_pair(a, b)
         job = secrets.token_hex(12)
         spec = dict(reference=str(a), moving=str(b), versions=versions, transform=matrix,
                     max_distance_mm=distance, region=region)
-        self.saved_job('tribuutscan.alignment_refine', spec, refinement_id=job)
+        spec.update(engine=engine, overlap=overlap)
+        self.saved_job('tribuutscan.alignment_auto' if automatic else 'tribuutscan.alignment_refine', spec, refinement_id=job)
         return dict(job=job)
 
     def saved_job(self, module, spec, out=None, refinement_id=None, islands_id=None):
         executable = core.VENV_PYTHON if core.VENV_PYTHON.exists() else Path(sys.executable)
         process = subprocess.Popen(core.mesh_scope(lambda message: None) + [str(executable), '-m', module], cwd=core.REPO,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-            env={**os.environ, 'OMP_NUM_THREADS':'2', 'OPENBLAS_NUM_THREADS':'2'} if refinement_id or islands_id or module in ('tribuutscan.thickness', 'tribuutscan.surface_fit') or spec.get('operation') in ('remove-islands', 'smooth-region', 'thicken', 'fit-surface') or spec.get('operation','').startswith('frame-') else None)
+            env={**os.environ, 'OMP_NUM_THREADS':'2', 'OPENBLAS_NUM_THREADS':'2'} if refinement_id or islands_id or module in ('tribuutscan.thickness','tribuutscan.mesh_tools') or spec.get('operation') in ('base-review-keep', 'base-review-remove', 'prepare-open', 'restore-preparation', 'remove-islands', 'smooth-region', 'thicken', 'mesh-tool-apply', 'mesh-solid', 'mesh-surface') or spec.get('operation','').startswith('frame-') else None)
         try:
             process.stdin.write(json.dumps(spec))
             process.stdin.close()
@@ -737,17 +752,16 @@ class Service:
             spec = dict(operation='copy', source=str(path), output=str(out), version=alignment.version(path))
             return self.saved_job('tribuutscan.edit_session', spec, out)
         operation = data.get('operation')
-        if operation == 'preview-surface-fit':
-            from . import surface_fit
-            rule = surface_fit.settings(data.get('rule'))
-            if rule['cloud_version'] != view3d.mesh_version(path/'cloud.ply'):
-                raise Conflict('The point cloud changed; select the region again')
+        if operation == 'preview-mesh-tool':
+            from . import mesh_tools
+            rule = mesh_tools.settings(data.get('rule'))
+            if rule['mesh_version'] != view3d.mesh_version(path/'mesh.ply'):
+                raise Conflict('The source surface changed; reload before previewing')
             job = secrets.token_hex(12)
-            output = Path(self.fit_cache.name)/'preview'
-            if output.exists():
-                shutil.rmtree(output)
-            self.fit_preview = dict(job=job, name=path.name, version=view3d.saved_version(path/'cloud.ply'))
-            self.saved_job('tribuutscan.surface_fit',dict(directory=str(path), rule=rule, output=str(output), job=job))
+            output = Path(self.mesh_tools_cache.name)/'preview'
+            if output.exists():shutil.rmtree(output)
+            self.mesh_tools_preview = dict(job=job,name=path.name,version=view3d.saved_version(path/'cloud.ply'),mesh=rule['mesh_version'])
+            self.saved_job('tribuutscan.mesh_tools',dict(directory=str(path),rule=rule,output=str(output),job=job))
             return dict(job=job)
         if operation == 'preview-thickness':
             from . import thickness
@@ -770,17 +784,32 @@ class Service:
             job = secrets.token_hex(12)
             self.saved_job('tribuutscan.islands', dict(directory=str(path), rule=rule, mesh_version=version), islands_id=job)
             return dict(job=job)
-        if operation not in ('delete-region', 'reset-cleanup', 'undo', 'redo', 'remove-islands', 'frame-exclude', 'frame-include', 'frame-transform', 'frame-reset', 'save-region', 'remove-region', 'smooth-region', 'thicken', 'fit-surface'):
+        if operation not in ('delete-region', 'reset-cleanup', 'undo', 'redo', 'prepare', 'reprepare', 'restore-preparation', 'base-review-keep', 'base-review-remove', 'remove-islands', 'frame-exclude', 'frame-include', 'frame-transform', 'frame-reset', 'save-region', 'remove-region', 'smooth-region', 'thicken', 'mesh-tool-apply', 'mesh-solid'):
             raise ValueError('Unknown cleanup operation')
         if not (path / '.editing.json').is_file():
             raise Conflict('Create an editable copy first')
         rule = cleanup.validate(data.get('rule')) if operation == 'delete-region' else None
-        if operation == 'fit-surface':
-            from . import surface_fit
-            rule = data.get('rule')
-            validated = surface_fit.settings(rule)
-            if validated['cloud_version'] != view3d.mesh_version(path/'cloud.ply'):
-                raise Conflict('The point cloud changed; preview again')
+        if operation in ('base-review-keep', 'base-review-remove'):
+            from . import auto_cleanup
+            rule = auto_cleanup.review_rule(data.get('rule'), allow_all=operation == 'base-review-keep')
+        if operation == 'mesh-tool-apply':
+            preview = self.mesh_tools_preview
+            supplied = data.get('rule') or {}
+            if not isinstance(supplied,dict):raise ValueError('Preview this mesh change before applying it')
+            if not preview or supplied.get('job') != preview['job']:
+                raise Conflict('Preview this mesh change before applying it')
+            from . import edit_session
+            note = edit_session.metadata(path) or {}
+            if path.name != preview['name'] and note.get('source') != preview['name']:
+                raise Conflict('The selected scan changed; preview again')
+            if preview['mesh'] != view3d.mesh_version(path/'mesh.ply'):
+                raise Conflict('The source surface changed; preview again')
+            output = Path(self.mesh_tools_cache.name)/'preview'
+            if not (output/'preview.json').exists():raise Conflict('The mesh preview is not ready')
+            manifest = json.loads((output/'preview.json').read_text())
+            if manifest.get('job') != preview['job']:raise Conflict('The mesh preview changed; preview again')
+            if manifest.get('rule',{}).get('kind') == 'quality':raise ValueError('Inspection is read-only; choose Repair or Simplify to apply a change')
+            rule = dict(job=preview['job'],cache=str(output))
         if operation == 'thicken':
             from . import thickness
             rule = data.get('rule')
@@ -937,27 +966,23 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(payload, 'application/octet-stream')
             except (ValueError, OSError, KeyError) as error:
                 return self.json(dict(error=str(error)), 400)
-        if path in ('/api/surface-fit/result', '/api/surface-fit/surface.bin', '/api/surface-fit/body.bin', '/api/surface-fit/error.bin'):
+        if path in ('/api/mesh-tools/result','/api/mesh-tools/mesh.bin','/api/mesh-tools/lines.bin'):
             try:
                 values = parse_qs(urlsplit(self.path).query)
-                preview = self.service.fit_preview
+                preview = self.service.mesh_tools_preview
                 if not preview or values.get('job') != [preview['job']]:
-                    return self.json(dict(error='Preview this surface again'),404)
-                self.service.selected_saved(dict(name=preview['name'], model_version=preview['version']))
-                output = Path(self.service.fit_cache.name)/'preview'
+                    return self.json(dict(error='This mesh preview is no longer available; preview again'),404)
+                directory = self.service.selected_saved(dict(name=preview['name'],model_version=preview['version']))
+                if preview['mesh'] != view3d.mesh_version(directory/'mesh.ply'):
+                    raise Conflict('The source surface changed; preview again')
+                output = Path(self.service.mesh_tools_cache.name)/'preview'
                 result = json.loads((output/'preview.json').read_text())
-                if result.get('job') != preview['job']:
-                    raise Conflict('Fit preview is not ready')
-                if path.endswith('result'):
-                    return self.json(result)
-                if path.endswith('error.bin'):
-                    return self.reply(view3d.pack_cloud(view3d.read_ply(output/'fitted-error.ply')), 'application/octet-stream')
-                name='fitted-body.ply' if path.endswith('body.bin') else 'fitted.ply'
-                return self.reply(view3d.pack_mesh(output/name), 'application/octet-stream')
-            except Conflict as error:
-                return self.json(dict(error=str(error)),409)
-            except (OSError,ValueError,KeyError):
-                return self.json(dict(error='Fit preview is not ready; wait or preview again'),409)
+                if result.get('job') != preview['job']:raise Conflict('Preview is not ready')
+                if path.endswith('mesh.bin'):return self.reply(view3d.pack_mesh(output/'preview.ply'),'application/octet-stream')
+                if path.endswith('lines.bin'):return self.reply((output/'lines.bin').read_bytes(),'application/octet-stream')
+                return self.json(result)
+            except Conflict as error:return self.json(dict(error=str(error)),409)
+            except (OSError,ValueError,KeyError):return self.json(dict(error='Mesh preview is not ready; wait or preview again'),409)
         if path in ('/api/thickness/result' , '/api/thickness/mesh.bin'):
             try:
                 values = parse_qs(urlsplit(self.path).query)
@@ -1100,8 +1125,8 @@ class Handler(BaseHTTPRequestHandler):
     def proxy_model(self):
         relative = self.path[len('/model/'):]
         parsed = urlsplit(relative)
-        allowed = {'', 'index.html', 'info.json', 'coverage.png', 'cloud.bin', 'cloud.ply', 'mesh.bin', 'mesh.ply',
-                   'regions.json', 'region-tools.js', 'thickness-tools.js', 'surface-fit-tools.js', 'workspace-panel.js', 'workspace-panel.css', 'fitted.bin', 'fitted-body.bin', 'fitted.step', 'fitted.json', 'fitted-body.step', 'fitted-body.stl', 'thickened.bin', 'thickened.ply', 'thickened.stl', 'thickened.step', 'mesh.stl', 'handoff.stl', 'solid.bin', 'solid.ply', 'three.module.min.js', 'OrbitControls.js'}
+        allowed = {'', 'index.html', 'info.json', 'coverage.png', 'cloud.bin', 'before.bin', 'base-review.bin', 'base-review.json', 'cloud.ply', 'mesh.bin', 'mesh.ply',
+                   'regions.json', 'region-tools.js', 'thickness-tools.js', 'mesh-tools.js', 'workspace-panel.js', 'workspace-panel.css', 'thickened.bin', 'thickened.ply', 'thickened.stl', 'thickened.step', 'mesh.stl', 'handoff.stl', 'solid.bin', 'solid.ply', 'three.module.min.js', 'OrbitControls.js'}
         if parsed.path not in allowed:
             return self.json({'error': 'Not found'}, 404)
         # No user-provided hostname or arbitrary backend path is forwarded.

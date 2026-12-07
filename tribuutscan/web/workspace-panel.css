@@ -4,3 +4,7 @@
 @media(max-width:760px){.tools{overflow:visible}.tool-content{max-height:55dvh;min-height:160px}.tool-palette{grid-template-columns:repeat(4,minmax(0,1fr))}.tool-tabs button{min-height:54px}.tool-tabs svg{width:19px;height:19px}#tool-task-footer{position:sticky;bottom:0;z-index:4;box-shadow:0 -6px 16px #0004}:is(.align-active,.frames-active) .tools{height:68px}:is(.align-active,.frames-active) :is(#alignment-frame,#frame-editor){top:68px;height:calc(100% - 68px)}header h1{font-size:12px}#edit-state{margin-left:auto}.task-command{min-height:40px}#status{position:relative}}
 
 .export-group+.export-group{margin-top:18px}.export-group h3{margin-bottom:8px}.export-group[hidden]{display:none}
+
+#preparation{flex-shrink:0;background:#0e1927}#preparation h2{font-size:12px;margin:0}#preparation p{font-size:11px;line-height:1.5}#preparation .buttons{flex-wrap:wrap}#preparation button{min-height:32px;font-size:10px;padding:5px 7px}:is(.align-active,.frames-active) #preparation{display:none}
+
+#base-review-actions{margin-top:10px;padding-top:9px;border-top:1px solid var(--line)}#base-review-actions label{margin:0 0 4px;font-size:11px}#base-review-actions select{font-size:11px;min-height:32px;padding:5px}#base-review-remove{background:#382535;border-color:#694251;color:#ffc1cc}#base-review-help{color:#e6c2d5}#base-review-actions p:last-child{font-size:10px}
