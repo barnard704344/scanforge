@@ -713,7 +713,7 @@ struct Prep {
   box: vec4<u32>,    // the cut-out cleaned: first column, first row, end column, end row
   size: vec4<u32>,   // depth width, height, colour width, height (0: no colour)
   cells: vec4<u32>,  // label step, label columns, label rows, labels used (1) or not (0)
-  blur: vec4<f32>,   // track_source: radius px (0: none), neighbours within this many mm
+  blur: vec4<f32>,   // radius px, neighbours within mm; z: offline mesh-detail filter (1) or legacy (0)
 }
 @group(0) @binding(0) var<uniform> Q: Prep;
 fn in_box(x: i32, y: i32) -> bool { return x >= i32(Q.box.x) && y >= i32(Q.box.y) && x < i32(Q.box.z) && y < i32(Q.box.w); }
@@ -753,6 +753,46 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>) {
     let p = point(x, y, z);
     let len = length(n) * length(p);
     if (len > 0.0 && abs(dot(n, p)) / len < Q.rules.z) { return; }
+  }
+  mask1[i] = 1u;
+}
+"""
+
+
+# Offline surface support; tracking retains PREP_CLEAN + PREP_ERODE.
+# Mirrors prep.clean_mesh (1 mm / 0.5% same-surface tolerance, five neighbours).
+PREP_MESH_CLEAN = PREP_CLEAN.split('@compute', 1)[0] + """
+fn bridge(a: f32, b: f32, z: f32, limit: f32) -> bool {
+  return a >= 0.0 && b >= 0.0 &&
+    ((a-z > limit && z-b > limit) || (b-z > limit && z-a > limit));
+}
+@compute @workgroup_size(16, 16)
+fn main(@builtin(global_invocation_id) g: vec3<u32>) {
+  if (g.x >= Q.size.x || g.y >= Q.size.y) { return; }
+  let x = i32(g.x); let y = i32(g.y); let i = g.y * Q.size.x + g.x;
+  mask1[i] = 0u;
+  let z = zat(x, y);
+  if (z < 0.0) { return; }
+  let tolerance = max(1.0, 0.005*z);
+  let limit = max(Q.rules.x, Q.rules.y*z);
+  let zr = zat(x+1, y); let zl = zat(x-1, y);
+  let zd = zat(x, y+1); let zu = zat(x, y-1);
+  if (bridge(zr,zl,z,limit) || bridge(zd,zu,z,limit) ||
+      bridge(zat(x+1,y+1),zat(x-1,y-1),z,limit) ||
+      bridge(zat(x+1,y-1),zat(x-1,y+1),z,limit)) { return; }
+  var support = 0u;
+  for (var dy = -1; dy <= 1; dy++) {
+    for (var dx = -1; dx <= 1; dx++) {
+      let other = zat(x+dx,y+dy);
+      if (other >= 0.0 && abs(other-z) <= tolerance) { support += 1u; }
+    }
+  }
+  if (support < 5u) { return; }
+  if (abs(zr-z) <= tolerance && abs(zl-z) <= tolerance &&
+      abs(zd-z) <= tolerance && abs(zu-z) <= tolerance) {
+    let n = cross(point(x+1,y,zr)-point(x-1,y,zl),point(x,y+1,zd)-point(x,y-1,zu));
+    let p = point(x,y,z); let len = length(n)*length(p);
+    if (len > 0.0 && abs(dot(n,p))/len < Q.rules.z) { return; }
   }
   mask1[i] = 1u;
 }
@@ -819,6 +859,7 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>) {
   zs[i] = 0.0;
   cs[i] = 0u;
   if (mask2[i] == 0u || !labelled(x, y)) { return; }
+  if (Q.blur.z < 0.5) {  // legacy tracking cleanup only
   var n = 0u;  // speckle: half of the 7x7 window must be kept
   for (var dy = -3; dy <= 3; dy++) {
     for (var dx = -3; dx <= 3; dx++) {
@@ -828,6 +869,7 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>) {
     }
   }
   if (f32(n) < Q.rules.w) { return; }
+  }
   let z = Q.law.x / (raw[i] + Q.law.y);
   zs[i] = z;
   let r = rays[i];
@@ -927,7 +969,7 @@ fn main(@builtin(global_invocation_id) g: vec3<u32>) {  // depth.decode_depth: b
 }
 """
 
-PREP = {"prep_blur": PREP_BLUR, "prep_clean": PREP_CLEAN, "prep_erode": PREP_ERODE, "prep_finish": PREP_FINISH, "prep_remap": PREP_REMAP,
+PREP = {"prep_mesh_clean": PREP_MESH_CLEAN, "prep_blur": PREP_BLUR, "prep_clean": PREP_CLEAN, "prep_erode": PREP_ERODE, "prep_finish": PREP_FINISH, "prep_remap": PREP_REMAP,
         "prep_source": PREP_SOURCE, "prep_unpack": PREP_UNPACK}
 
 S = wgpu.BufferUsage
@@ -1025,10 +1067,11 @@ class Engine:
         self.gpu_ms = {}
         self.tick_ns = 1.0  # WebGPU timestamps should be ns; wgpu-native hands Vulkan's raw ticks (calibrate_ticks)
 
-    def set_camera(self, camera, lookup=None):
+    def set_camera(self, camera, lookup=None, mesh_detail=False):
         """Prepare frames on the GPU from here on (fuse_frame, track_source), for `camera` (calib.Camera, in
         its current depth mode) and the pinhole lookup (fusion.Pinhole.index, None when the lens has no
-        distortion). Without a colour model (the estimated camera) the volume's colour is grey."""
+        distortion). `mesh_detail` selects offline surface support; live tracking defaults to legacy
+        cleanup. Without a colour model (the estimated camera) the volume's colour is grey."""
         from . import prep as cpu_prep
         w, h = self.size
         dev, q = self.device, self.device.queue
@@ -1052,10 +1095,11 @@ class Engine:
         head += b"".join(struct.pack("<4f", *R[k], 0) for k in range(3)) + struct.pack("<4f", *T, 0)
         head += struct.pack("<4f", Kc[0, 0], Kc[1, 1], Kc[0, 2], Kc[1, 2]) + struct.pack("<8f", *dist)
         # colour frames are the depth size; (0, 0): no colour
-        self.prep = {"buffers": b, "head": head, "colour_size": (w, h) if camera.colour is not None else (0, 0)}
+        self.prep = {"mesh_detail": bool(mesh_detail), "buffers": b, "head": head, "colour_size": (w, h) if camera.colour is not None else (0, 0)}
         g = lambda kernel, *names: self._group(kernel, b["uniform"], *(b[n] if isinstance(n, str) else n for n in names))
         self.pipes.update({"prep_remap_blur": self.pipes["prep_remap"], "prep_blur_fused": self.pipes["prep_blur"]})
         self.groups.update({
+            "prep_mesh_clean": g("prep_mesh_clean", "raw", "rays", "mask2"),
             "prep_clean": g("prep_clean", "raw", "rays", "mask1"),
             "prep_erode": g("prep_erode", "mask1", "mask2"),
             "prep_finish": g("prep_finish", "raw", "rays", "mask2", "labels", "yuyv", "zs", "cs"),
@@ -1094,7 +1138,7 @@ class Engine:
         cw, ch = p["colour_size"] if "yuyv" in frame else (0, 0)
         q.write_buffer(p["buffers"]["uniform"], 0, p["head"] + struct.pack("<4I", c0, r0, c1, r1)
                        + struct.pack("<4I", w, h, cw, ch) + struct.pack("<4I", *cells)
-                       + struct.pack("<4f", blur_px, blur_mm, 0, 0))
+                       + struct.pack("<4f", blur_px, blur_mm, float(p["mesh_detail"]), 0))
         if not depth_ready:  # (ready: this frame was unpack()ed and nothing has written over it)
             q.write_buffer(p["buffers"]["raw"], 0, np.ascontiguousarray(frame["depth"], np.float32))
         if cw:
@@ -1103,7 +1147,8 @@ class Engine:
         q.write_buffer(self.args, 0, np.array([0, 1, 1], np.uint32))
         img = self._image_groups()
         remap = [("prep_remap_blur", img), ("prep_blur_fused", img)] if blur_px else [("prep_remap", img)]
-        self._run([("prep_clean", img), ("prep_erode", img), ("prep_finish", img), *remap, ("maps", img),
+        cleaning = [("prep_mesh_clean", img)] if p["mesh_detail"] else [("prep_clean", img), ("prep_erode", img)]
+        self._run([*cleaning, ("prep_finish", img), *remap, ("maps", img),
                    ("allocate", self._image_groups(gpu.ALLOC_STRIDE)), ("clamp", (1,)), ("integrate", "indirect")])
         self.frames += 1
         self.ray_key = None

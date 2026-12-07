@@ -64,24 +64,54 @@ the slower retry; `mesh.json` records the original volume counters under
 The live tracker retains its bounded volume. Existing incomplete meshes must be
 regenerated; changing the code does not alter saved scan artifacts.
 
-## Quality work in order
+## Narrow-feature preservation in surface generation
+
+Offline fusion now uses a separate surface filter on both CPU and WebGPU. It
+retains measured depth values without smoothing, filling missing pixels or
+eroding every boundary. Each retained pixel needs at least five samples within
+its 3×3 neighbourhood at a consistent depth (within the larger of 1 mm and 0.5%
+of its distance). This preserves supported two-pixel strips while removing
+single pixels and isolated 2×2 speckles. Intermediate depth returns between
+opposing near/far surfaces are rejected. Grazing-angle rejection uses neighbours
+on the same surface, so a background edge does not supply a false surface normal.
+
+The normal fusion threshold of four frame observations remains in place. Tests
+check that a repeated narrow surface produces a mesh and isolated returns seen
+in only one frame do not. This cannot certify that every persistent return is
+correct; sensor bias and pose errors still need measured-reference validation.
+
+Extraction retains components meeting the observation threshold and the saved
+crop/base/cleanup policies, discarding disconnected fragments smaller in area than
+one voxel cell (0.0625 mm² at 0.25 mm spacing). This is an absolute resolution-scale
+floor, not a percentage of the largest object. Its counts and cutoff are recorded
+in `mesh.json`. The old automatic 1%-of-largest cutoff is not applied. Use the existing previewed **Remove floating
+mesh islands** tool to decide which disconnected pieces to remove. Smaller
+visible islands can be real details or noise; neither their size nor their repeated
+observations alone establish which.
+
+Live tracking and point-cloud merging retain their original cleanup. Rebuild a
+surface from its saved raw recordings to benefit; an already filtered PLY cannot
+recover discarded samples. `mesh.json` identifies `surface-support-v1` depth cleanup
+and `voxel-area-v1`. Printable closing remains a separate
+reconstruction of missing geometry.
+
+## Investigation and remaining quality work
 
 The inherited [depth cleanup](https://github.com/gegirti/tribuutscan/blob/main/tribuutscan/prep.py)
-also limits thin features: discontinuity rejection is followed by an additional
+previously limited meshed thin features: discontinuity rejection was followed by an additional
 one-pixel erosion and a 7×7 support window requiring half its pixels to be valid.
 A synthetic, front-facing, 250 mm depth strip first survived at six pixels
 against missing depth and eight against a farther valid background. With the
 audited camera intrinsics, those widths are about 1.56 and 2.08 mm. This is a
 filter test, not a measurement of the scanner's minimum physical feature size.
-Tracking uses subsampled inputs, so this full-resolution test does not quantify
+Tracking still uses this legacy policy on subsampled inputs, so the full-resolution test does not quantify
 every live-tracking case.
 
-Meshing also removes disconnected components smaller than 1% of the largest
-component's area. That suppresses noise, but can remove a genuine small feature
+Earlier meshing also removed disconnected components smaller than 1% of the largest
+component's area. That suppressed noise, but could remove a genuine small feature
 whose connection was not captured. These policies need feature-preservation tests
-and measured-reference comparisons; globally disabling cleanup can retain false
-surfaces as well as real detail. A meshing-only gentler-filter experiment does not
-change the production capture or tracking defaults.
+and measured-reference comparisons. The new surface filter replaces the earlier
+gentler experiment; production capture and tracking defaults remain unchanged.
 
 1. Preserve measured surfaces and stop silent capacity loss. Retain original
    recordings, report rejected allocations, and compare surface exports before

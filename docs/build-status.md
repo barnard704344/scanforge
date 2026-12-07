@@ -3,6 +3,47 @@
 Documentation checkpoint: 7 December 2026. This describes implementation and
 known validation gaps, not a hardware certification or release guarantee.
 
+## Narrow-feature meshing with noise rejection — 7 December 2026
+
+Offline surface generation now uses `surface-support-v1` depth cleanup on CPU and
+WebGPU. It preserves raw depths at supported discontinuities, requires five
+same-depth samples in a 3×3 neighbourhood, rejects intermediate flying pixels
+between opposite near/far neighbours, and estimates grazing angle only within a
+consistent surface. The blanket boundary erosion and 7×7 density test remain
+exclusive to the original tracking/point-cloud cleanup. Tracking is unchanged.
+
+The usual four-frame fusion threshold remains. Measured-surface extraction replaces
+the 1%-of-largest component cutoff with `voxel-area-v1`: a disconnected component
+must cover at least one voxel cell in area. The limit is 0.0625 mm² at Detail
+spacing, independent of part size. Counts and cutoff are recorded in `mesh.json`.
+Larger observed components remain available for explicit previewed island removal;
+their repeated observation does not by itself certify that they are real details.
+
+Synthetic checks retain a two-pixel strip both against invalid depth and against
+a farther valid background. They retain shallow ribs without averaging depths,
+reject intermediate flying returns, single pixels, 2×2 speckles, out-of-range and
+non-finite depth, and grazing surfaces. Actual TSDF integration at 0.25 and 0.125 mm
+retains the repeated strip and rejects isolated blobs seen in just one frame.
+A small separate component under the old 1% threshold survives, while a sub-cell
+fragment is removed; explicit cleanup masks still cut the result. Native WebGPU
+preparation matches CPU output with label masks and distorted-camera remapping,
+and the legacy preparation path remains covered.
+
+A separate rebuild of the latest saved take used the same 186 poses, 0.25 mm
+voxels, 0.75 mm truncation and four-frame threshold. The previous complete CPU
+surface had 714,637 triangles; the new result has 789,204. The final component
+pass removed 1,988 sub-cell fragments (4,978 triangles), preserving 659 observed
+components for review. This is increased retention, not an accuracy improvement
+established against a physical reference. The before/after images, PLY and open
+surface STL remain private in Downloads; original scans and finished meshes are
+unchanged. New raw-frame surface builds use the new profile automatically.
+
+Validation: the full suite passed 435 checks across 55 modules. After refining
+the sub-cell component cutoff, all 33 targeted mesh-detail, fusion and automatic
+cleanup checks passed. CPU/GPU parity used the available native WebGPU software
+adapter; no fresh NVIDIA or physical dimensional-accuracy acceptance is claimed.
+Documentation file links and `git diff --check` passed.
+
 ## Scan quality priority and inherited capacity fix — 7 December 2026
 
 Measured detail and resolution now take priority over additional workspace

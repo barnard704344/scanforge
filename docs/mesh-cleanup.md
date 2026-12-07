@@ -1,5 +1,12 @@
 # Floating mesh islands
 
+Surface generation retains small observed components rather than automatically
+discarding everything below 1% of the largest surface. This keeps detached tabs
+and other possible details available for review. Fragments smaller than one voxel
+cell in area are rejected and counted in the mesh report; the cutoff does not grow
+with the part. Use Preview below to remove
+pieces deliberately; small size alone does not identify noise.
+
 Open a saved scan and generate its surface in **Mesh**. In **Cleanup → Islands**, enter a minimum component size in triangles, then press
 **Preview**. The default is 1,000 triangles.
 

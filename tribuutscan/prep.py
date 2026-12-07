@@ -1,8 +1,9 @@
-"""Clean a raw depth frame before tracking: drop the pixels that are most likely wrong. numpy only.
+"""Depth cleanup for tracking (clean) and offline surface fusion (clean_mesh). NumPy only.
 
 In order: outside the depth window; flying pixels where depth jumps between neighbours; surfaces
 seen nearly edge-on (their depth is poor); a 1-pixel erosion of every edge; isolated speckle.
 Thresholds are estimates for this scanner (depth noise ~1 mm at 25 cm).
+Offline meshing instead uses local same-depth support without blanket erosion.
 """
 import numpy as np
 
@@ -11,6 +12,7 @@ from .calib import CAMERA
 JUMP_MM, JUMP_SHARE = 3.0, 0.015  # a neighbour farther than max(3 mm, 1.5% of z) is a depth jump
 MAX_VIEW_DEG = 80.0  # surfaces seen at more than this from head-on are dropped
 SPECKLE_WIN, SPECKLE_MIN = 7, 0.5  # a pixel needs half of its 7x7 window valid
+MESH_SUPPORT_MM, MESH_SUPPORT_SHARE, MESH_SUPPORT_MIN = 1.0, 0.005, 5
 
 
 def box_sum(a, k):
@@ -66,3 +68,42 @@ def clean(raw, stride=1, origin=(0, 0)):
     ok = inner
     ok &= box_sum(ok.astype(np.int32), SPECKLE_WIN) >= SPECKLE_MIN * SPECKLE_WIN ** 2
     return np.where(ok, raw, 0).astype(raw.dtype)
+
+
+def clean_mesh(raw, stride=1, origin=(0, 0)):
+    """Preserve narrow observed surfaces for offline fusion; tracking still uses clean().
+
+    Require five depth-consistent samples in a 3x3 neighbourhood. Reject intermediate
+    flying pixels between opposing near/far surfaces, rather than stripping both
+    sides of every discontinuity. Estimate grazing angle only within one surface.
+    No depths are averaged or invented; fusion still requires repeated observations.
+    """
+    z = np.where(raw > 0, CAMERA.depth_mm(raw), np.nan).astype(np.float32)
+    near, far = CAMERA.window_mm
+    valid = np.isfinite(z) & (z >= near) & (z <= far)
+    z = np.where(valid, z, np.nan)
+    h, w = z.shape
+    pad = np.pad(z, 1, constant_values=np.nan)
+    at = lambda dx, dy: pad[1+dy:1+dy+h, 1+dx:1+dx+w]
+    tolerance = np.maximum(MESH_SUPPORT_MM, MESH_SUPPORT_SHARE * z)
+    limit = np.maximum(JUMP_MM, JUMP_SHARE * z)
+    support = np.zeros(z.shape, np.uint8)
+    bridge = np.zeros(z.shape, bool)
+    with np.errstate(invalid='ignore'):
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                support += abs(at(dx, dy)-z) <= tolerance
+        for dx, dy in ((1, 0), (0, 1), (1, 1), (1, -1)):
+            a, b = at(dx, dy)-z, at(-dx, -dy)-z
+            bridge |= ((a > limit) & (b < -limit)) | ((b > limit) & (a < -limit))
+        same = np.ones(z.shape, bool)
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            same &= abs(at(dx, dy)-z) <= tolerance
+    vv, uu = np.mgrid[0:h, 0:w].astype(np.float32) * stride
+    grid = CAMERA.backproject(uu+origin[0], vv+origin[1], z).astype(np.float32)
+    normal = np.zeros_like(grid)
+    normal[1:-1, 1:-1] = np.cross(grid[1:-1, 2:]-grid[1:-1, :-2], grid[2:, 1:-1]-grid[:-2, 1:-1])
+    with np.errstate(invalid='ignore', divide='ignore'):
+        cosine = abs((normal*grid).sum(-1)) / (np.linalg.norm(normal, axis=-1)*np.linalg.norm(grid, axis=-1))
+    grazing = same & (cosine < np.cos(np.radians(MAX_VIEW_DEG)))
+    return np.where(valid & ~bridge & ~grazing & (support >= MESH_SUPPORT_MIN), raw, 0).astype(raw.dtype)

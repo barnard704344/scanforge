@@ -191,6 +191,13 @@ This is mesh-only cleanup and rebuilding the mesh replaces it. See
 are available. A rough point-cloud mesh may be generated instead if those sources
 cannot be used. The status message distinguishes the fallback.
 
+Surface generation from raw recordings now preserves supported narrow features
+and small repeatedly observed components. It rejects sparse/inconsistent depth
+returns without eroding every edge. Review unwanted detached pieces with the
+previewed island-removal tool. Existing meshes must be regenerated to benefit;
+the change cannot restore detail from a point cloud that already lost it. See
+[scan quality](scan-quality.md#narrow-feature-preservation-in-surface-generation).
+
 **Generate surface** keeps measured open geometry; **Make solid** closes the
 existing surface as a separate derived result. **Inspect / repair** offers defect
 overlays, previewed small-hole repair and boundary-preserving simplification. See

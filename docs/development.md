@@ -67,11 +67,19 @@ Choose checks for the changed paths and report what actually ran.
 | Frame capture and decoding | `tribuutscan/v4l2.py`, `tribuutscan/usbdepth.py`, `tribuutscan/depth.py` |
 | Calibration and board utility | `tribuutscan/calib.py`, `tribuutscan/calibrate.py` |
 | Optimisation, fusion and saved sessions | `tribuutscan/optimise.py`, `tribuutscan/fusion.py`, `tribuutscan/session.py` |
+| Separate tracking/surface depth cleanup and WebGPU parity | `tribuutscan/prep.py`, `tribuutscan/gpu_wgpu.py`, `tests/test_mesh_detail.py` |
 
 Confirm exact module boundaries in source before changing them. Host commands go
 through the shared controller rather than manipulating capture concurrently from
 request threads. Preserve pairing checks, request freshness checks and the safe
 restart guards. Restart must wait until capture/recording/processing is idle.
+
+Offline meshing selects `prep.clean_mesh` or WebGPU `set_camera(mesh_detail=True)`;
+tracking retains `prep.clean` and the default GPU preparation. Keep both offline
+implementations equivalent, including label masks and pinhole remapping. Tests
+must preserve narrow repeated surfaces while rejecting flying pixels, sparse
+clusters and transient returns. Do not silently restore the relative-area island
+cutoff in measured-surface extraction. Existing explicit cleanup masks still apply.
 
 Paused inspection must render the existing classified coverage volume from a
 different camera. It must not replace coverage with a point-cloud view. Keep

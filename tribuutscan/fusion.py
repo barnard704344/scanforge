@@ -113,8 +113,8 @@ class Pinhole:
         return out.reshape(image.shape)
 
 
-def frame_images(frame, mask=None):
-    """(depth mm float32, colour float32) on the sensor grid for one frame set: cleaned as for merging,
+def frame_images(frame, mask=None, cleaner=prep.clean):
+    """(depth mm float32, colour float32) on the sensor grid for one frame set, using `cleaner`:
     only inside `mask` (H, W bool) when given, colour looked up per pixel at that pixel's distance."""
     d = frame["depth"]
     h, w = d.shape
@@ -125,7 +125,7 @@ def frame_images(frame, mask=None):
         if not len(rows):
             return np.zeros((h, w), np.float32), np.zeros((h, w, 3), np.float32)
         r0, r1, c0, c1 = max(rows[0] - 8, 0), min(rows[-1] + 9, h), max(cols[0] - 8, 0), min(cols[-1] + 9, w)
-    raw[r0:r1, c0:c1] = prep.clean(d[r0:r1, c0:c1], 1, origin=(c0, r0))
+    raw[r0:r1, c0:c1] = cleaner(d[r0:r1, c0:c1], 1, origin=(c0, r0))
     if mask is not None:
         raw = np.where(mask, raw, 0)
     v, u = np.nonzero(raw > 0)
@@ -235,7 +235,7 @@ def fuse(items, voxel_mm=VOXEL_MM, trunc_voxels=TRUNC_VOXELS, log=print, bounds=
             size = frame["depth"].shape[::-1]
             engine = open_engine(pinhole.K, size, voxel_mm, trunc_voxels, CAMERA.window_mm[1] + 20, bounds, log)
             if source_mask is None and hasattr(engine, "set_camera") and "yuyv" in frame and CAMERA.colour is not None:
-                engine.set_camera(CAMERA, pinhole.index)  # the GPU prepares the frames itself
+                engine.set_camera(CAMERA, pinhole.index, mesh_detail=True)
                 on_gpu = True
         t1 = time.perf_counter()
         if on_gpu:
@@ -245,7 +245,7 @@ def fuse(items, voxel_mm=VOXEL_MM, trunc_voxels=TRUNC_VOXELS, log=print, bounds=
             mask = None if labels is None else label_mask(labels, cl.LABEL_STEP, frame["depth"].shape)
             if "yuyv" in frame and "color" not in frame:
                 frame = {**frame, "color": yuyv_to_rgb(frame["yuyv"], *frame["depth"].shape[::-1])}
-            depth, rgb = frame_images(frame, mask)
+            depth, rgb = frame_images(frame, mask, cleaner=prep.clean_mesh)
             if source_mask is not None:
                 vv,uu=np.nonzero(depth)
                 points=CAMERA.backproject(uu,vv,depth[vv,uu])
@@ -267,7 +267,9 @@ def fuse(items, voxel_mm=VOXEL_MM, trunc_voxels=TRUNC_VOXELS, log=print, bounds=
 
 
 def without_crumbs(vertices, triangles, share=PIECE_SHARE):
-    """Keep-mask over triangles: pieces (connected by triangles) of at least `share` of the largest
+    """Legacy area selection (offline extraction now preserves observed components).
+
+    Keep-mask over triangles: pieces (connected by triangles) of at least `share` of the largest
     piece's area. On the marker scan 571 of 577 pieces were crumbs, 1.1% of the area."""
     if not len(triangles):
         return np.ones(0, bool)
@@ -296,14 +298,27 @@ def fuse_complete(items, voxel_mm=VOXEL_MM, trunc_voxels=TRUNC_VOXELS, log=print
     return engine, timing, fallback
 
 
-def extract(engine, keep=None, min_weight=MIN_WEIGHT):
+def extract(engine, keep=None, min_weight=MIN_WEIGHT, component_report=None):
     """The engine's mesh (vertices world mm, triangles, colours), cut to `keep` (world vertices -> bool
-    mask) and without crumbs."""
+    mask). Reject sub-cell numerical fragments, never a percentage of the main part."""
     vertices, triangles, colours = engine.mesh(min_weight)
     if keep is not None:
         used, triangles = cut(vertices, triangles, keep(vertices))
         vertices, colours = vertices[used], colours[used]
-    triangles = triangles[without_crumbs(vertices, triangles)]
+    spacing = getattr(engine, 'voxel_mm', None)
+    if spacing is None and hasattr(engine, 'layout'):
+        spacing = engine.layout.voxel_mm
+    if spacing is not None and len(triangles):
+        surface = o3d.geometry.TriangleMesh(o3d.utility.Vector3dVector(vertices),
+                                           o3d.utility.Vector3iVector(triangles.astype(np.int32)))
+        ids, counts, areas = surface.cluster_connected_triangles()
+        areas = np.asarray(areas)
+        accepted = areas >= float(spacing)**2
+        triangles = triangles[accepted[np.asarray(ids)]]
+        if component_report is not None:
+            component_report.update(min_area_mm2=float(spacing)**2, input_components=len(areas),
+                kept_components=int(accepted.sum()), rejected_components=int((~accepted).sum()),
+                rejected_triangles=int(np.asarray(counts)[~accepted].sum()))
     used = np.unique(triangles)
     return vertices[used], np.searchsorted(used, triangles), colours[used]
 
@@ -317,6 +332,7 @@ def fuse_scan(directory, which="merged", voxel_mm=VOXEL_MM, trunc_voxels=TRUNC_V
         scanner = cl.Scanner.restore(directory, log=lambda m: None)
     else:
         scanner.flush()
+    log(f"Surface fusion: preserving supported narrow features; minimum {min_weight:g} frame observations.")
     bounds = scan_bounds(scanner)
     from . import alignment_masks
     masker=alignment_masks.Masker(scanner.alignment_policies) if getattr(scanner,'alignment_policies',None) else None
@@ -327,8 +343,9 @@ def fuse_scan(directory, which="merged", voxel_mm=VOXEL_MM, trunc_voxels=TRUNC_V
     finally:
         if masker:masker.close()
     t1 = time.time()
+    component_report = {}
     try:
-        vertices, triangles, colours = extract(engine, scanner.output_mask, min_weight)
+        vertices, triangles, colours = extract(engine, scanner.output_mask, min_weight, component_report)
         blocks, volume = engine.blocks(), engine.report() if hasattr(engine, "report") else {}
     finally:
         if hasattr(engine, "close"):  # the GPU's memory back now, not when the collector runs
@@ -338,6 +355,9 @@ def fuse_scan(directory, which="merged", voxel_mm=VOXEL_MM, trunc_voxels=TRUNC_V
               "vertices": int(len(vertices)), "triangles": int(len(triangles)), "remove_base": scanner.remove_base,
               "camera": {"source": CAMERA.source, "fingerprint": CAMERA.fingerprint()}, "ms_per_frame": ms,
               "fuse_s": round(t1 - t0, 1), "extract_s": round(time.time() - t1, 1), **volume}
+    report['depth_cleanup'] = 'surface-support-v1'
+    report['component_cleanup'] = 'voxel-area-v1'
+    report['components'] = component_report
     if fallback:
         report['fusion_fallback'] = fallback
     return vertices, triangles, colours, report
