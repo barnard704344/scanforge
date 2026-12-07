@@ -3,6 +3,24 @@
 Documentation checkpoint: 7 December 2026. This describes implementation and
 known validation gaps, not a hardware certification or release guarantee.
 
+## Controlled reconstruction baseline — 7 December 2026
+
+Read-only saved-input diagnostics now compare measured depth, 1/8/24/64/186-frame
+reconstructions, observation thresholds, and three TSDF truncation distances.
+Poses and cleanup policies were held fixed. Full reconstruction reproduced the
+previous 789,204-triangle surface within 0.0001 mm nearest-vertex deviation.
+Original saved-scan file sizes and mtimes were verified unchanged. A known-width
+synthetic ridge checked the profile routine; plots were visually inspected.
+
+Matching the four rim sectors observable in every stage gives widths
+1.80/2.19/2.11/2.14/2.42 mm. The full result broadens relative to short sequences,
+with non-monotonic intermediate behaviour. Narrower TSDF bands did not recover
+detail; lower observation thresholds introduced floating geometry. These findings
+support controlled confidence and pose experiments, not an adopted algorithm fix
+or dimensional accuracy claim. Single-view coverage is incomplete and the cause
+has not been isolated. See [scan quality](scan-quality.md) for the method and
+limitations. Private captures, plots and analysis scripts remain outside Git.
+
 ## Same-part manufacturer comparison — 7 December 2026
 
 A supplied Creality Android project was inspected read-only. The user confirmed

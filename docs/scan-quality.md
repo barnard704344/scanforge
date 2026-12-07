@@ -97,6 +97,40 @@ reconstruction of missing geometry.
 
 ## Investigation and remaining quality work
 
+### Controlled frame-count and fusion-band experiment
+
+A saved capture was replayed at 0.25 mm spacing with unchanged poses, labels and
+cleanup. Nested temporal neighbourhoods around the most front-facing saved view
+contained 1, 8, 24, 64 and 186 merged frames. The single-frame mesh needs minimum
+weight 1; multi-frame comparisons also used the production minimum 4. The full
+baseline reproduced the previous mesh's 407,235 vertices and 789,204 triangles,
+with maximum nearest-vertex deviation below 0.0001 mm after export conversion.
+
+Four rim sectors had sufficient measurements in every primary stage. Their
+median apparent widths were 1.80, 2.19, 2.11, 2.14 and 2.42 mm respectively; the
+raw cleaned starting frame measured 1.86 mm. Thus broadening is not monotonic,
+but the full result is broader than the short reconstructions. Over the eight
+sectors shared by the raw starting view and full result, widths were 2.02 and
+2.50 mm. Single views have incomplete coverage; these are profile measurements,
+not true dimensions or evidence that one frame is a complete scan.
+
+Lowering the observation threshold produced floating surfaces in longer
+reconstructions and invalidated some apparent width measurements. A separate
+control changed only the TSDF truncation distance on all 186 frames: 0.75, 0.50
+and 0.375 mm gave median widths 2.58, 2.65 and 2.66 mm over twelve sectors, while
+crest height and projected coverage decreased. Neither a lower observation
+threshold nor a narrower fusion band is supported as a quality fix here.
+
+The next experiments should separate view confidence/inconsistent-depth rejection
+with fixed poses from bounded rigid pose refinement with fixed fusion rules.
+Compare matching sectors, height, dimensions, holes and floating components;
+retain thin observed features. Any confidence weighting must keep the count of
+distinct supporting frames separate from accumulated weight. The current evidence
+does not isolate pose error, view-dependent depth bias and fusion behaviour.
+Private plots, exact frame indices and reproducibility scripts remain local.
+
+### Manufacturer reference
+
 A subsequent Creality Android project provides a same-part, user-confirmed High
 Quality comparison. The raised front surface shows more distinct tabs and a
 sharper rim despite a coarser exported mesh. Rigidly aligned front-surface copies

@@ -14,6 +14,13 @@ prioritise consistent frame poses and measured view/confidence handling in fusio
 using identical saved input for each change. The existing retention fix is not a
 claim of parity with the manufacturer's edge definition.
 
+The saved-input frame-count baseline now confirms broader full-scan rim profiles
+than short reconstructions. Narrowing the TSDF band failed to recover detail;
+lowering observation count added floating surfaces. Next separate confidence
+handling at fixed poses from pose refinement at fixed fusion settings, with
+matching-sector, feature-height, dimensional and coverage checks. Confidence
+weight must not replace the count of distinct supporting frame observations.
+
 The existing path is capture → open → align → clean up → mesh → export.
 Keep these tools in the saved workspace, working on the currently opened session,
 with processing on the host so a paired phone can use the same tools.
