@@ -14,10 +14,13 @@ prioritise consistent frame poses and measured view/confidence handling in fusio
 using identical saved input for each change. The existing retention fix is not a
 claim of parity with the manufacturer's edge definition.
 
-The saved-input frame-count baseline now confirms broader full-scan rim profiles
-than short reconstructions. Narrowing the TSDF band failed to recover detail;
-lowering observation count added floating surfaces. Next separate confidence
-handling at fixed poses from pose refinement at fixed fusion settings, with
+The saved-input frame-count baseline confirms broader full-scan rim profiles than
+short reconstructions. Narrowing the TSDF band failed to recover detail; lowering
+observation count added floating surfaces. Fixed-pose confidence experiments and
+bounded pose-only refinement have now run, without a useful overall improvement.
+Reference-guided rejection sharpened selected sectors but remains biased toward
+its chosen model. Next compare recorded poses against fixed poses over a known
+stationary capture interval, before adopting more fusion changes. Continue
 matching-sector, feature-height, dimensional and coverage checks. Confidence
 weight must not replace the count of distinct supporting frame observations.
 

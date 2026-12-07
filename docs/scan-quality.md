@@ -1,6 +1,6 @@
 # Scan quality: current priority
 
-As of 7 December 2026, retaining measured detail and establishing capture quality
+As of 8 December 2026, retaining measured detail and establishing capture quality
 take priority over additional workspace features. A dense, smooth or watertight
 mesh is not evidence that small features were measured correctly.
 
@@ -97,6 +97,68 @@ reconstruction of missing geometry.
 
 ## Investigation and remaining quality work
 
+### Confidence and pose experiments — 8 December 2026
+
+The same 186 saved merged frames were replayed with fixed 0.25 mm spacing,
+0.75 mm truncation and four supporting observations. Confidence experiments
+kept poses fixed; pose refinement kept fusion rules fixed. These CPU diagnostics
+have not established a reliable overall quality fix or changed app defaults.
+
+| Experiment | Median rim width, 12 sectors (mm) | Median crest height (mm) | Noncentral openings |
+| --- | ---: | ---: | ---: |
+| Baseline | 2.58 | 1.53 | 2 |
+| 45° angle rejection, uncertain edge normals retained | 2.54 | 1.54 | 2 |
+| 60° angle rejection, uncertain normals removed | 2.69 | 1.57 | 16 |
+| Bounded pose refinement | 2.56 | 1.55 | 5 |
+| Confidence-weighted fusion | 2.60 | 1.57 | 2 |
+| Reference-guided 0.25 mm residual rejection | 2.54 | 1.56 | 3 |
+
+Opening counts come from the same top-view pixel mask, excluding the central
+opening and tiny contours. They include legitimate openings and are a relative
+coverage diagnostic, not an automatic defect classification. Width/height are
+output-profile measurements, not true dimensions or scanner accuracy.
+
+Angle estimation used supported 5×5 depth-plane fits without changing measured
+depth values. Conservative rejection retained unknown edge normals. Removing
+unknown normals added missing surface, so that aggressive variant is unsuitable
+for retaining detail. A separate experimental sparse TSDF used cosine-squared
+confidence with a lower weight for unknown normals, keeping observation count
+separate from confidence sum. Its uniform-weight control reproduced native rim
+width within 0.0002 mm; weighting did not sharpen this result. Synthetic checks
+confirmed that one highly weighted frame cannot satisfy four observations.
+The prototype is not a production implementation or a GPU validation result.
+
+Pose proposals fitted one half of the part against the 24-frame surface and were
+checked on the other half. The 24 reference poses stayed fixed. Of the other
+162 frames, 47 passed overlap, observability, one-degree/one-millimetre bounds
+and held-out improvement checks. Accepted corrections had median centre shift
+0.408 mm and rotation 0.370°. The final rim improvement was small and coverage
+changed; successful local registration did not establish an overall scan fix.
+
+Reference-guided rejection recovered sharper profiles locally: in the four
+previously matched sectors, width/height changed from 2.42/1.46 to 2.16/1.67 mm.
+Across all twelve sectors the width gain was small. This diagnostic retains the
+24 reference inputs and rejects some inconsistent observations from other views,
+so it favours a selected reconstruction and cannot independently establish a
+truer edge. Model-relative residuals were larger at the rim than on the face;
+pose error, occlusion and view-dependent depth bias remain confounded. Private
+plots, per-frame decisions, geometry and reproducibility sources remain local.
+
+#### Next capture: a known stationary interval
+
+Enable **Keep raw frames**, use the same part/preset/range, and make a short
+normal scan so there is a valid saved session. Near the end, rest or mount the
+scanner at a clear nearly front-facing view. Keep both scanner and part
+physically still for 15 seconds, then Stop and Save with tracking established
+and markers visible. A hand-held pause is not a known-zero-motion reference.
+Keep the measured result before smoothing or closing.
+
+Replay all accepted frames in that interval, not only merged keyframes. Compare
+individual depth profiles, reconstruction at recorded poses and reconstruction
+at one fixed pose during the known stationary interval. This separates tracking
+drift during stillness from temporal depth variation. It does not by itself
+certify dimensions or resolve bias between different viewing angles.
+
 ### Controlled frame-count and fusion-band experiment
 
 A saved capture was replayed at 0.25 mm spacing with unchanged poses, labels and
@@ -121,8 +183,8 @@ and 0.375 mm gave median widths 2.58, 2.65 and 2.66 mm over twelve sectors, whil
 crest height and projected coverage decreased. Neither a lower observation
 threshold nor a narrower fusion band is supported as a quality fix here.
 
-The next experiments should separate view confidence/inconsistent-depth rejection
-with fixed poses from bounded rigid pose refinement with fixed fusion rules.
+The subsequent experiments above separated view confidence/inconsistent-depth
+rejection with fixed poses from bounded rigid pose refinement with fixed fusion rules.
 Compare matching sectors, height, dimensions, holes and floating components;
 retain thin observed features. Any confidence weighting must keep the count of
 distinct supporting frames separate from accumulated weight. The current evidence

@@ -1,7 +1,28 @@
 # Build status
 
-Documentation checkpoint: 7 December 2026. This describes implementation and
+Documentation checkpoint: 8 December 2026. This describes implementation and
 known validation gaps, not a hardware certification or release guarantee.
+
+## Confidence and pose diagnostics — 8 December 2026
+
+Same-input CPU experiments tested angle rejection, confidence-weighted TSDF,
+bounded pose refinement and reference-guided depth rejection. The observation
+threshold stayed at four, independent of confidence sum. Synthetic analytic
+planes checked normal estimation; synthetic integration checked observation
+count separation. A uniform-weight control reproduced native full-scan rim width
+within 0.0002 mm. Saved-scan file size/mtime preservation checks passed, and the
+comparison plots were rendered and visually inspected.
+
+Neither conservative angle rejection, confidence weighting nor the 47 accepted
+held-out pose corrections produced a useful overall detail improvement.
+Aggressive rejection added missing surface. Reference-guided rejection sharpened
+four sectors but its all-twelve-sector gain was small and its reference introduces
+bias. No experimental algorithm was adopted; there is no new NVIDIA or CPU/GPU
+parity claim. Private inputs, geometry, metrics and analysis sources remain local.
+
+The next discriminating input is a known stationary interval, to compare recorded
+poses against a fixed-pose replay. Capture instructions and experiment details
+are in [scan quality](scan-quality.md). Resolution remains the first priority.
 
 ## Controlled reconstruction baseline — 7 December 2026
 
