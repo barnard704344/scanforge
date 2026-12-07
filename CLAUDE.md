@@ -1,6 +1,6 @@
 # Maintainer notes
 
-This checkout is Rob's fork, `barnard704344/tribuutscan`. The default application
+This checkout is Rob's fork, `barnard704344/scanforge`. The default application
 is the browser-controlled Linux scanner.
 
 Use [README.md](README.md) for the current product and

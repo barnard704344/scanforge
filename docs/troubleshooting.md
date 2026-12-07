@@ -18,7 +18,7 @@ take and its raw recording before trying to repair or reprocess it.
 Run the launcher in a terminal from the checkout to see startup errors:
 
 ```sh
-./tribuutscan-viewer.sh
+./scanforge.sh
 ```
 
 The launcher uses system `python3`; a missing NumPy import can stop it before the

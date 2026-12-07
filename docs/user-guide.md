@@ -10,7 +10,7 @@ its video devices and, for direct USB depth and IMU access, the supplied udev ru
 Device node numbers can change; discovery is by USB interface rather than a fixed
 `/dev/video0` path.
 
-Run setup commands from the cloned repository, not from `~`. Use `cd ~/tribuutscan`
+Run setup commands from the cloned repository, not from `~`. Use `cd ~/scanforge`
 for the default clone location, or `cd` to your existing checkout if installed
 elsewhere. Follow the [USB rule installation steps](../README.md#install-and-launch)
 there; `udev/70-tribuutscan.rules` is relative to the checkout. If copying the rule
@@ -39,12 +39,12 @@ device. Starting the launcher again normally reopens the existing host's browser
 Run these from the checkout:
 
 ```sh
-./tribuutscan-viewer.sh                         # browser and host
-./tribuutscan-viewer.sh --no-browser            # host only
-./tribuutscan-viewer.sh --host 127.0.0.1         # local access only
-./tribuutscan-viewer.sh --port 8877              # alternative port
-./tribuutscan-viewer.sh --force-cpu              # CPU tracking/meshing paths
-./tribuutscan-viewer.sh --demo                   # UI preview without scanner capture
+./scanforge.sh                        # browser and host
+./scanforge.sh --no-browser           # host only
+./scanforge.sh --host 127.0.0.1        # local access only
+./scanforge.sh --port 8877            # alternative port
+./scanforge.sh --force-cpu            # CPU tracking/meshing paths
+./scanforge.sh --demo                 # UI preview without scanner capture
 .venv/bin/python -m tribuutscan.webapp --help
 ```
 
@@ -63,11 +63,17 @@ uv sync --all-extras
 python3 tools/install-shortcuts.py
 ```
 
+For an existing checkout from before the ScanForge rename, update its remote once:
+`git remote set-url origin https://github.com/barnard704344/scanforge.git`.
+The checkout folder can keep its current name. Run the shortcut installer after
+pulling to replace this checkout's former triBUUTSCAN desktop/menu entries with
+ScanForge entries that launch `scanforge.sh` locally.
+
 Without uv, replace the sync command with
 `.venv/bin/python -m pip install -e '.[scan,gpu,mesh-tools]'` in the existing
 environment. The lockfile is used by uv; pip resolves the declared requirements.
 
-Launch **triBUUTSCAN** from the application menu or desktop. The shortcuts start
+Launch **ScanForge** from the application menu or desktop. The shortcuts start
 this machine's application and open its local browser interface. They do not
 connect to another scanner PC. The installer resolves the local checkout path;
 rerun it after moving the checkout. Use `--no-desktop` for a menu entry only.

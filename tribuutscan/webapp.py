@@ -895,7 +895,7 @@ class Service:
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = 'triBUUTSCAN'
+    server_version = 'ScanForge'
 
     @property
     def service(self):
@@ -1175,7 +1175,7 @@ def reopen_browser(port=8765):
         pass  # an older running host has no session file; its browser may already be paired
     try:
         with urlopen(url.split('#', 1)[0], timeout=3) as response:
-            if 'triBUUTSCAN' not in response.headers.get('Server', ''):
+            if not any(name in response.headers.get('Server', '') for name in ('ScanForge', 'triBUUTSCAN')):
                 return False
     except (OSError, URLError):
         return False
@@ -1223,7 +1223,7 @@ def restart_host(args, port, token, session):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description='triBUUTSCAN local scanner server and remote browser interface')
+    parser = argparse.ArgumentParser(description='ScanForge local scanner server and remote browser interface')
     parser.add_argument('--host', default='0.0.0.0', help='listen address (default: all network interfaces)')
     parser.add_argument('--port', type=int, default=8765)
     parser.add_argument('--no-browser', action='store_true', help='run without opening a browser on the host')
@@ -1239,7 +1239,7 @@ def main(argv=None):
         except BlockingIOError:
             if not args.no_browser and reopen_browser(args.port):
                 return
-            parser.exit(1, 'triBUUTSCAN is already running. Open http://localhost:' + str(args.port)
+            parser.exit(1, 'ScanForge is already running. Open http://localhost:' + str(args.port)
                         + '/ or close the desktop viewer.\n')
         service = Service(args.demo)
         try:

@@ -3,6 +3,34 @@
 Documentation checkpoint: 7 December 2026. This describes implementation and
 known validation gaps, not a hardware certification or release guarantee.
 
+## ScanForge rename — 7 December 2026
+
+The fork and application are now ScanForge (`barnard704344/scanforge`). Browser
+titles, desktop viewer/calibration dialogs, exported-image/STL labels, package
+metadata and launch shortcuts use the new name. `scanforge.sh` launches the local
+source checkout; installing the package also provides the `scanforge` command.
+The shortcut installer replaces this checkout's old desktop/menu launchers.
+
+The `tribuutscan` Python package, existing launcher, environment-variable names,
+device rule, protocol/cookie identifiers, browser display keys and capture layout
+remain compatible with existing installations. Repeat-launch detection recognises
+both current and earlier server names. Upstream attribution, licences and archived
+history are retained. Existing clones should update their Git remote and rerun
+the shortcut installer as described in the user guide; the folder need not move.
+
+Validation: 55 Python checks across viewer CLI, web host, model pane, test block
+and calibration passed, including both launchers and current/legacy repeat-launch
+compatibility. All 12 JavaScript suites passed. All five HTML workspace titles use
+ScanForge. The dependency lock passed `uv lock --check`; installed desktop/menu
+entries passed `desktop-file-validate`. Documentation file links and diff checks
+passed. `uv sync --locked --all-extras` installed ScanForge and aligned the local
+environment to the committed dependencies; a subsequent dry run needed no changes.
+The full suite then passed again: 428 checks across all 53 Python modules, with
+bounded native CPU pools. Portable shortcut migration was checked from a separate
+checkout path containing spaces, including repeat installation and preservation
+of unrelated shortcuts. This branding change does not introduce a new
+scanner-accuracy claim.
+
 ## Source and documentation audit — 7 December 2026
 
 The audit found the active `main` checkout at `7f01b22` matching GitHub, with

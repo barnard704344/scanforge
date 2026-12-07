@@ -11,4 +11,4 @@ git -C "$source_dir" checkout --detach "$revision"
 git -C "$source_dir" submodule update --init --depth 1
 cmake -S "$source_dir" -B build/opengr/compile -DOpenGR_COMPILE_TESTS=OFF -DCMAKE_BUILD_TYPE=Release -DCMAKE_DISABLE_FIND_PACKAGE_Doxygen=TRUE
 cmake --build build/opengr/compile --target Super4PCS --parallel 2
-printf '%s\n' 'OpenGR ready. Tribuutscan discovers this build automatically.'
+printf '%s\n' 'OpenGR ready. ScanForge discovers this build automatically.'

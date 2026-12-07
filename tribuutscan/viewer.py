@@ -59,7 +59,7 @@ class App(controller.Controller):
 
     def build_window(self):
         root = self.root
-        root.title("triBUUTSCAN (Ferret Pro)")
+        root.title("ScanForge (Ferret Pro)")
         root.configure(bg=panels.BG)
         panels.configure_styles(root)
         main = tk.Frame(root, bg=panels.BG)  # previews, with Status and Messages below
@@ -317,7 +317,7 @@ def refuse(text):
     print(text, flush=True)
     root = tk.Tk()
     root.withdraw()
-    tkinter.messagebox.showerror("triBUUTSCAN", text)
+    tkinter.messagebox.showerror("ScanForge", text)
     root.destroy()
 
 
@@ -328,12 +328,12 @@ def open_app(root, ask=tkinter.messagebox.askretrycancel):
             return App(root)
         except (RuntimeError, OSError) as e:
             print(f"scanner not available: {e}", flush=True)
-            if not ask("triBUUTSCAN", scanner_problem(e), parent=root):
+            if not ask("ScanForge", scanner_problem(e), parent=root):
                 return None
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="triBUUTSCAN live USB scanner viewer")
+    parser = argparse.ArgumentParser(description="ScanForge live USB scanner viewer")
     parser.add_argument(gpu.FORCE_CPU, action="store_true", help="track and mesh on the CPU, even with a GPU")
     args = parser.parse_args(argv)
     gpu.force_cpu([gpu.FORCE_CPU] if args.force_cpu else [])  # worker and mesh jobs inherit it

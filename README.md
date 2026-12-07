@@ -1,14 +1,20 @@
-# triBUUTSCAN — Rob's fork
+# ScanForge — Rob's fork
 
 Browser-controlled Linux scanning for the **Creality CR-Scan Ferret Pro**. Connect
 the scanner to the host PC over USB, and control capture from that PC or a phone,
 tablet or laptop on the same trusted network. Tracking, fusion and meshing run on
 the host; the remote device receives previews and sends controls.
 
-This is [barnard704344/tribuutscan](https://github.com/barnard704344/tribuutscan),
+This is [barnard704344/scanforge](https://github.com/barnard704344/scanforge),
 based on [gegirti/tribuutscan](https://github.com/gegirti/tribuutscan). This guide
 describes this fork's browser build. Historical desktop screenshots, old speed
 claims and upstream development notes are not instructions for the current UI.
+
+ScanForge was previously named triBUUTSCAN. Existing captures, settings and
+pairing remain compatible. The internal Python package (`tribuutscan`), device
+rule and environment-variable names are retained so existing tools keep working.
+Use `./scanforge.sh` or `.venv/bin/scanforge` for new launches.
+The earlier `tribuutscan-viewer.sh` launcher remains supported.
 
 ## Start here
 
@@ -40,11 +46,11 @@ nodes, and Python. Python 3.10+ is declared by the package; the GPU extra needs
 Python 3.11+. Use the same system interpreter when creating the worker environment.
 
 ```sh
-git clone https://github.com/barnard704344/tribuutscan.git
-cd tribuutscan
+git clone https://github.com/barnard704344/scanforge.git
+cd scanforge
 uv sync --all-extras
 python3 tools/install-shortcuts.py
-./tribuutscan-viewer.sh
+./scanforge.sh
 ```
 
 The optional shortcut installer adds application-menu and desktop entries for this
@@ -62,11 +68,11 @@ interpreter does not have NumPy, run the web host directly with the environment:
 For 14-bit USB depth, install the supplied device rule, reload it and reconnect the
 scanner. The application can otherwise fall back to 10-bit V4L2 depth. Run this
 from the repository directory, not your home directory. The `cd` below assumes
-you cloned into `~/tribuutscan`; replace it with your existing checkout's path
+you cloned into `~/scanforge`; replace it with your existing checkout's path
 if you installed elsewhere.
 
 ```sh
-cd ~/tribuutscan
+cd ~/scanforge
 sudo cp udev/70-tribuutscan.rules /etc/udev/rules.d/
 sudo udevadm control --reload-rules
 sudo udevadm trigger --subsystem-match=usb --attr-match=idVendor=2bc5
@@ -79,7 +85,7 @@ triggering rules does not fix a failed copy.
 For a host without a desktop browser:
 
 ```sh
-./tribuutscan-viewer.sh --no-browser
+./scanforge.sh --no-browser
 ```
 
 The service prints its local URL and pairing links. In the workspace, open

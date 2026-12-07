@@ -134,7 +134,7 @@ def write_stl(path, vertices, triangles):
     rec = np.zeros(len(v), [("n", "<f4", 3), ("v", "<f4", (3, 3)), ("a", "<u2")])
     rec["n"], rec["v"] = n, v
     with open(path, "wb") as f:
-        f.write(b"triBUUTSCAN test block, mm".ljust(80, b" ") + struct.pack("<I", len(v)) + rec.tobytes())
+        f.write(b"ScanForge test block, mm".ljust(80, b" ") + struct.pack("<I", len(v)) + rec.tobytes())
 
 
 def main():

@@ -1,4 +1,4 @@
 #!/bin/sh
-# triBUUTSCAN browser interface and local scanner host (Creality Ferret Pro).
+# ScanForge compatibility launcher for existing installations (Creality Ferret Pro).
 repo=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit
 cd -- "$repo" && exec python3 -m tribuutscan.webapp "$@"

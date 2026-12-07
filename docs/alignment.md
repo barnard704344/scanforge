@@ -71,7 +71,7 @@ The current checkout has OpenGR built. For a fresh installation with Git, CMake
 and a C++ compiler, run `bash tools/build-opengr.sh`. The script pins upstream
 revision `abfe0f4d222bc5905e2c7eb6d53363c981cfef39`, fetches its dependency
 submodules and builds only Super4PCS under ignored `build/opengr/`.
-Tribuutscan discovers that binary, a `Super4PCS` executable on PATH, or the executable
+ScanForge discovers that binary, a `Super4PCS` executable on PATH, or the executable
 specified by `TRIBUUTSCAN_SUPER4PCS`. Open3D is already part of the scanning environment.
 
 References: [Open3D global registration](https://www.open3d.org/docs/release/tutorial/pipelines/global_registration.html),

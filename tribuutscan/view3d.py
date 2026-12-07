@@ -121,7 +121,7 @@ def handoff_stl(path):
     after = path.stat()
     if (before.st_mtime_ns, before.st_size) != (after.st_mtime_ns, after.st_size):
         raise ValueError('The mesh changed during export; refresh and download again')
-    return b'triBUUTSCAN surface handoff; coordinates in millimetres'.ljust(80, b' ') + struct.pack('<I', len(records)) + records.tobytes()
+    return b'ScanForge surface handoff; coordinates in millimetres'.ljust(80, b' ') + struct.pack('<I', len(records)) + records.tobytes()
 
 
 def mesh_versions(mesh_path):

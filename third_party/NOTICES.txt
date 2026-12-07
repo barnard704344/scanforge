@@ -8,5 +8,5 @@ PyMeshLab licence: GNU General Public License version 3; see PyMeshLab-LICENSE.t
 Upstream components and bundled libraries retain their respective licences and notices.
 
 The mesh-tools optional dependency runs inside processing workers. Its upstream
-licences apply separately from the MIT notice on Tribuutscan's original source.
+licences apply separately from the MIT notice on ScanForge's original source.
 Redistribution including these dependencies must account for their licence terms.

@@ -55,7 +55,7 @@ def write_board(path):
         f'<svg xmlns="http://www.w3.org/2000/svg" width="297mm" height="210mm" viewBox="0 0 297 210">\n'
         f'<rect width="297" height="210" fill="white"/>\n'
         f'<image x="{x}" y="{y}" width="{w_mm}" height="{h_mm}" href="data:image/png;base64,{png}"/>\n'
-        f'<text x="{x}" y="{y + h_mm + 6}" font-size="4" font-family="sans-serif">triBUUTSCAN calibration board: '
+        f'<text x="{x}" y="{y + h_mm + 6}" font-size="4" font-family="sans-serif">ScanForge calibration board: '
         f'{BOARD_SQUARES[0]}x{BOARD_SQUARES[1]} squares of {SQUARE_MM} mm. Print at 100%, then measure one square.</text>\n'
         f'</svg>\n')
     return path
@@ -406,7 +406,7 @@ def capture(square_mm=SQUARE_MM, out=None):
                 time.sleep(0.5)
 
     root = tk.Tk()
-    root.title("triBUUTSCAN calibration: hold the scanner still to keep a view, q finishes")
+    root.title("ScanForge calibration: hold the scanner still to keep a view, q finishes")
     panes = [tk.Label(root, bd=6), tk.Label(root, bd=6)]
     for i, p in enumerate(panes):
         p.grid(row=0, column=i)
