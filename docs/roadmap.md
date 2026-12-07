@@ -9,6 +9,11 @@ fusion-capacity and reference comparisons in [scan quality](scan-quality.md)
 before adding further workspace features. The existing Detail preset alone does
 not establish adequate quality.
 
+The same-part manufacturer comparison now points specifically to edge broadening:
+prioritise consistent frame poses and measured view/confidence handling in fusion,
+using identical saved input for each change. The existing retention fix is not a
+claim of parity with the manufacturer's edge definition.
+
 The existing path is capture → open → align → clean up → mesh → export.
 Keep these tools in the saved workspace, working on the currently opened session,
 with processing on the host so a paired phone can use the same tools.

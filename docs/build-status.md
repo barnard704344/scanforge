@@ -3,6 +3,33 @@
 Documentation checkpoint: 7 December 2026. This describes implementation and
 known validation gaps, not a hardware certification or release guarantee.
 
+## Same-part manufacturer comparison — 7 December 2026
+
+A supplied Creality Android project was inspected read-only. The user confirmed
+the same part/side and High Quality mode. Its standard fused export includes the
+support and surrounding scene; the comparison used an explicitly cropped raised
+front surface and the ScanForge main surface, with rigid alignment only, no scale
+change and identical untextured lighting. Private images, project records and
+cropped geometry remain local.
+
+The analysed Creality front contains 128,355 triangles versus ScanForge's 768,716,
+with median edges about 0.622 versus 0.254 mm, yet shows better-defined raised tabs
+and rim. Across 12 rim sectors away from the tabs, the median crest width at half
+residual height is 2.11 mm versus 2.55 mm. Heights and small face-patch output
+variation were similar. This identifies a feature-broadening problem rather than
+evidence that more mesh density is needed. These output metrics do not establish
+absolute accuracy, and different captures/observation counts and unverified
+post-processing prevent attributing the difference solely to one algorithm.
+
+The project contains 1,058 saved depth records; their 640×400 headers include
+focal lengths and principal points matching the ScanForge factory model at half
+scale. Stored record size is not proof of physical acquisition resolution. The
+proprietary raw payload/configuration were not fully decoded or replayed in
+ScanForge. Twofold geometric symmetry limits exact individual-tab correspondence.
+
+Quality work remains first, now focused on pose consistency and controlled
+edge-spread measurements during fusion. See [scan quality](scan-quality.md).
+
 ## Narrow-feature meshing with noise rejection — 7 December 2026
 
 Offline surface generation now uses `surface-support-v1` depth cleanup on CPU and

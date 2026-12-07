@@ -97,6 +97,26 @@ reconstruction of missing geometry.
 
 ## Investigation and remaining quality work
 
+A subsequent Creality Android project provides a same-part, user-confirmed High
+Quality comparison. The raised front surface shows more distinct tabs and a
+sharper rim despite a coarser exported mesh. Rigidly aligned front-surface copies
+were compared at the same scale and lighting, excluding the support and scene.
+No private scan images or geometry are published here.
+
+In 12 rim sectors away from the tabs, median output crest width at half height
+was about 2.55 mm in ScanForge and 2.11 mm in Creality. Crest heights and local
+flat-patch output variation were similar. This is evidence of edge broadening in
+this pair of outputs, not a measurement of physical accuracy or the scanner's
+minimum feature size. Approximate twofold symmetry also limits exact tab matching.
+Different capture paths, observation counts and possible post-processing remain
+confounders; the manufacturer's proprietary raw payloads have not been replayed
+through ScanForge.
+
+The next controlled priority is therefore pose consistency and how edges broaden
+as views are fused. Evaluate confidence/view-angle handling on the same saved
+frames and retain dimensions and feature height. More triangles or stronger
+general smoothing alone are not supported as the solution by this comparison.
+
 The inherited [depth cleanup](https://github.com/gegirti/tribuutscan/blob/main/tribuutscan/prep.py)
 previously limited meshed thin features: discontinuity rejection was followed by an additional
 one-pixel erosion and a 7×7 support window requiring half its pixels to be valid.
