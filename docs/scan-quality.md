@@ -1,0 +1,125 @@
+# Scan quality: current priority
+
+As of 7 December 2026, retaining measured detail and establishing capture quality
+take priority over additional workspace features. A dense, smooth or watertight
+mesh is not evidence that small features were measured correctly.
+
+## What OpenScan demonstrates
+
+[OpenScan's gallery](https://openscan.eu/pages/scan-gallery) includes photogrammetry
+captures from an OpenScan Mini, DSLR cameras and phones. Several examples use
+focus stacking, and the gallery supplies mesh views as well as textured views.
+Its fine geometry should not be dismissed as texture alone.
+
+This differs from the Ferret Pro's infrared depth stream. ScanForge currently
+fuses the Ferret's measured depth; it does not reconstruct a dense surface from
+high-resolution photographs. OpenScan's [quality guide](https://openscan-org.github.io/OpenScan-Doc/photogrammetry/quality/)
+compares 8 MP and 16 MP cameras and explains reference scaling. Its
+[surface-preparation guide](https://openscan-org.github.io/OpenScan-Doc/photogrammetry/basics/)
+emphasises sharp, feature-rich, matte images and demonstrates why plastic and
+metal can need preparation. Those capture lessons are useful here; placing a
+polarising filter on a Ferret has not been validated by this investigation.
+
+[OpenScan Cloud](https://openscan.eu/pages/openscancloud) reconstructs photographs.
+Its site states that the reconstruction backend is not open source. Its public
+API is not a replacement Ferret driver or a way to recover missing detail from an
+already exported STL. No private scan data was uploaded during this investigation.
+
+## Separate the limits
+
+| Stage | What limits detail | How to distinguish it |
+| --- | --- | --- |
+| Sensor/capture | Pixel footprint, depth noise, surface return, distance, occlusion and motion | Compare individual raw views and a measured reference under controlled conditions |
+| Pose estimation | Alignment errors can spread a sharp edge across multiple positions | Inspect repeated edge profiles and frame residuals; compare stationary capture |
+| Fusion | Voxel spacing, accepted-view selection and volume capacity | Rebuild the same recording with controlled settings and inspect untextured geometry |
+| Mesh editing | Reduction, smoothing, closing and manual rebuilding can change features | Compare the measured surface before finishing; retain originals |
+
+Creality specifies 0.16 mm minimum point spacing and up to 0.1 mm accuracy for the
+Ferret Pro. These are different quantities and do not guarantee every 0.16 mm
+feature will resolve. Its [usage guidance](https://store.creality.com/blogs/all/how-to-use-ferret-pro)
+recommends stable capture at the indicated distance and warns about thin parts,
+narrow gaps and difficult surfaces. A finer output grid cannot by itself improve
+the sensor's optical sampling or the accuracy of the poses.
+
+## Confirmed inherited GPU capacity loss
+
+The [upstream GPU implementation](https://github.com/gegirti/tribuutscan/blob/main/tribuutscan/gpu.py)
+sets a portable 65,536-brick pool. Each brick contains 8³ voxels. At 0.25 mm spacing
+that covers a 2 mm cube; reducing spacing consumes more bricks for the same
+surface. Background/support geometry can consume capacity before final crop and
+cleanup are applied. This is a software resource limit, not an optical limit.
+
+An audited Detail recording exhausted this pool and reported 32,154 refused block
+allocations. A separate CPU rebuild at the same spacing grew to 97,743 blocks.
+On the cleaned surface it recovered about 1.2% more triangles; most soft detail
+remained. Capacity loss therefore matters, but did not explain most of the
+softness in that case. CPU/GPU interpolation differences also affect the meshes;
+triangle counts are not a dimensional-accuracy result.
+
+Offline fusion now checks the volume report before extracting a mesh. If the GPU
+pool exhausted, it discards that volume and replays the recording into the
+dynamically growing CPU volume at the **same** voxel spacing. The log explains
+the slower retry; `mesh.json` records the original volume counters under
+`fusion_fallback`. A failed retry does not return the partial GPU geometry.
+The live tracker retains its bounded volume. Existing incomplete meshes must be
+regenerated; changing the code does not alter saved scan artifacts.
+
+## Quality work in order
+
+The inherited [depth cleanup](https://github.com/gegirti/tribuutscan/blob/main/tribuutscan/prep.py)
+also limits thin features: discontinuity rejection is followed by an additional
+one-pixel erosion and a 7×7 support window requiring half its pixels to be valid.
+A synthetic, front-facing, 250 mm depth strip first survived at six pixels
+against missing depth and eight against a farther valid background. With the
+audited camera intrinsics, those widths are about 1.56 and 2.08 mm. This is a
+filter test, not a measurement of the scanner's minimum physical feature size.
+Tracking uses subsampled inputs, so this full-resolution test does not quantify
+every live-tracking case.
+
+Meshing also removes disconnected components smaller than 1% of the largest
+component's area. That suppresses noise, but can remove a genuine small feature
+whose connection was not captured. These policies need feature-preservation tests
+and measured-reference comparisons; globally disabling cleanup can retain false
+surfaces as well as real detail. A meshing-only gentler-filter experiment does not
+change the production capture or tracking defaults.
+
+1. Preserve measured surfaces and stop silent capacity loss. Retain original
+   recordings, report rejected allocations, and compare surface exports before
+   closing or smoothing.
+2. Use the same recording to compare 0.25 mm, experimental 0.16 mm, all accepted
+   frame poses and a gentler meshing-only cleanup profile. Review thin-feature and
+   component retention as well as noise. More triangles alone do not establish a
+   sharper, truer feature.
+3. Capture a controlled reference with known ribs, gaps, thickness and diameters.
+   Use a stable scanner, slow overlapping views, adequate support separation and
+   thin matte surface preparation where appropriate. Capture side walls and
+   undercuts rather than relying on automatic closing to invent them.
+4. Compare the same scanner/part in ScanForge and Creality Scan, with comparable
+   distance, surface treatment and processing. This separates remaining fork
+   limitations from hardware/capture limitations. Until this exists, do not claim
+   parity with the manufacturer's processing or OpenScan's finest examples.
+5. If required features still fall below the measured Ferret capability, evaluate
+   a separate high-resolution photogrammetry capture with sharp photographs,
+   controlled lighting, surface preparation and a scale reference. Validate it
+   against physical dimensions before choosing a hardware or workflow change.
+
+Experimental finer/all-frame results are separate local artifacts. They do not
+change the default preset or certify scanner accuracy. Private scan images and
+meshes are excluded from Git.
+
+For reproducible offline experiments, first create a separate editing copy in the
+workspace. Run the following only on that copy, from the checkout, with capture
+idle and the original recordings still available:
+
+```sh
+# Retain an open measured surface instead of automatically closing missing geometry.
+.venv/bin/python -m tribuutscan.fusion captures/EXPERIMENT-edit-scan --voxel 0.25 --open
+# Experimental finer grid; this is output spacing, not a new optical measurement.
+.venv/bin/python -m tribuutscan.fusion captures/EXPERIMENT-edit-scan --voxel 0.16 --open
+# Include all saved accepted frame poses, rather than only merged keyframes.
+.venv/bin/python -m tribuutscan.fusion captures/EXPERIMENT-edit-scan --voxel 0.25 --all --open
+```
+
+These commands replace mesh outputs on the specified copy and do not add browser
+Undo revisions. Use a different copy per setting to retain every result. Do not
+run them on the original capture or a manually finished surface you want to keep.

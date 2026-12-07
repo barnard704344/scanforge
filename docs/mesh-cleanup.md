@@ -62,6 +62,12 @@ repeat raw-frame fusion and does not overwrite the scanned surface. The resultin
 solid is displayed separately and the printable STL is updated. Closing remains a
 reconstruction of missing geometry, not recovered measurements.
 
+If an offline GPU volume fills, surface generation now replays on the CPU at the
+same spacing before exporting. This can take longer and use more system memory;
+the log and `mesh.json` record the retry. Regenerate older capacity-limited meshes
+to benefit. See [scan quality](scan-quality.md) for the current investigation and
+the difference between voxel spacing, captured detail and accuracy.
+
 **Mesh → Inspect / repair** provides three source-bound operations:
 
 - **Inspect boundaries and defects:** orange open edges and red non-manifold

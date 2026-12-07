@@ -3,6 +3,55 @@
 Documentation checkpoint: 7 December 2026. This describes implementation and
 known validation gaps, not a hardware certification or release guarantee.
 
+## Scan quality priority and inherited capacity fix — 7 December 2026
+
+Measured detail and resolution now take priority over additional workspace
+features. The [scan-quality investigation](scan-quality.md) compares the Ferret
+pipeline with OpenScan photogrammetry and records the controlled work still needed.
+No private scan images, recordings or meshes are published with this documentation.
+
+The upstream 65,536-brick GPU pool can fill during fine meshing. A saved Detail
+take had 32,154 refused allocations, yet exported a surface without a capacity
+retry. Offline fusion now discards an exhausted GPU volume and replays on the
+dynamically growing CPU volume at the same voxel spacing. Logs explain the retry;
+`mesh.json` records the first engine's counters under `fusion_fallback`. A failed
+retry does not return the incomplete GPU surface. Live tracking is unchanged.
+
+Read-only reconstructions of the saved take were written to separate local
+outputs, preserving original scan file sizes and modification times:
+
+| Reconstruction | Frames | Spacing | Blocks | Surface triangles |
+| --- | ---: | ---: | ---: | ---: |
+| Existing capacity-limited GPU output | 186 | 0.25 mm | 65,536 | 705,986 |
+| Complete CPU reconstruction | 186 | 0.25 mm | 97,743 | 714,637 |
+| Finer CPU grid | 186 | 0.16 mm | 221,256 | 1,767,181 |
+| All accepted poses, current cleanup | 425 | 0.25 mm | 126,793 | 753,509 |
+| All accepted poses, experimental gentler cleanup | 425 | 0.25 mm | 157,618 | 813,642 |
+
+The capacity fix recovered missing edge coverage but did not explain most soft
+detail. The finer grid mainly increased density and visible surface variation.
+Its three-voxel truncation band also changed from 0.75 to 0.48 mm; this experiment
+does not isolate optical resolution or establish a universally better spacing.
+Cloud-to-surface distances are internal consistency checks, not accuracy against
+the physical part. Additional accepted views and gentler filtering are not
+automatically better geometry; the experimental filter is not enabled in production.
+
+An inherited-filter synthetic test found that front-facing depth strips at
+250 mm first survived the current full-resolution cleanup at widths of six or
+eight pixels (missing or farther valid background), about 1.56–2.08 mm with the
+audited intrinsics. A meshing-only experiment without additional erosion and with
+a 3×3 support window retained narrower strips, while potentially admitting more
+noise. Tracking defaults remain unchanged. Measured-reference and manufacturer
+A/B captures are needed before establishing the remaining hardware ceiling or
+promoting a new default profile.
+
+Validation: 23 checks passed across fusion, capacity fallback, optimisation, mesh
+exports, mesh tools and alignment masks. The capacity module was rerun after
+adding source-policy retention assertions: two checks passed. Its native test
+used a deliberately tiny WebGPU pool, verified overflow, identical-spacing CPU
+replay and preserved source masking; no NVIDIA validation is claimed. The failure
+test confirms that a failed retry cannot return the partial GPU result.
+
 ## ScanForge rename — 7 December 2026
 
 The fork and application are now ScanForge (`barnard704344/scanforge`). Browser

@@ -277,6 +277,25 @@ def without_crumbs(vertices, triangles, share=PIECE_SHARE):
     return (areas >= share * areas.max())[np.asarray(ids)]
 
 
+def fuse_complete(items, voxel_mm=VOXEL_MM, trunc_voxels=TRUNC_VOXELS, log=print, bounds=None, source_mask=None):
+    """Replayable input factory; never extract an offline mesh from an exhausted GPU pool.
+
+    The portable GPU pool is deliberately bounded. Rebuild on the dynamically
+    growing CPU volume at identical spacing instead of silently dropping blocks
+    or reducing the requested resolution. Live tracking keeps its bounded pool.
+    """
+    engine, timing = fuse(items(), voxel_mm, trunc_voxels, log, bounds, source_mask)
+    volume = engine.report() if hasattr(engine, 'report') else {}
+    fallback = {}
+    if volume.get('pool_full_refused', 0):
+        fallback = dict(reason='GPU volume capacity exhausted', engine=engine.name, **volume)
+        engine.close()
+        log(f"GPU volume filled: {volume['pool_full_refused']:,} blocks refused. "
+            f"Rebuilding on the CPU at the same {voxel_mm:g} mm resolution; no partial mesh will be saved.")
+        engine, timing = fuse(items(), voxel_mm, trunc_voxels, log, None, source_mask)
+    return engine, timing, fallback
+
+
 def extract(engine, keep=None, min_weight=MIN_WEIGHT):
     """The engine's mesh (vertices world mm, triangles, colours), cut to `keep` (world vertices -> bool
     mask) and without crumbs."""
@@ -302,8 +321,9 @@ def fuse_scan(directory, which="merged", voxel_mm=VOXEL_MM, trunc_voxels=TRUNC_V
     from . import alignment_masks
     masker=alignment_masks.Masker(scanner.alignment_policies) if getattr(scanner,'alignment_policies',None) else None
     try:
-        engine, ms = fuse(scan_frames(scanner, which, lambda: check_camera(directory, force), yuyv=bounds is not None),
-                          voxel_mm, trunc_voxels, log, bounds, source_mask=masker.keep if masker else None)
+        items = lambda: scan_frames(scanner, which, lambda: check_camera(directory, force), yuyv=bounds is not None)
+        engine, ms, fallback = fuse_complete(items, voxel_mm, trunc_voxels, log, bounds,
+                                             source_mask=masker.keep if masker else None)
     finally:
         if masker:masker.close()
     t1 = time.time()
@@ -318,6 +338,8 @@ def fuse_scan(directory, which="merged", voxel_mm=VOXEL_MM, trunc_voxels=TRUNC_V
               "vertices": int(len(vertices)), "triangles": int(len(triangles)), "remove_base": scanner.remove_base,
               "camera": {"source": CAMERA.source, "fingerprint": CAMERA.fingerprint()}, "ms_per_frame": ms,
               "fuse_s": round(t1 - t0, 1), "extract_s": round(time.time() - t1, 1), **volume}
+    if fallback:
+        report['fusion_fallback'] = fallback
     return vertices, triangles, colours, report
 
 

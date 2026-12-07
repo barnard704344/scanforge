@@ -4,6 +4,11 @@ Priorities updated 7 December 2026. Items are proposed unless marked implemented
 this is not a release schedule. Current behaviour is documented in the
 [saved-workspace guide](saved-workspace.md) and [build status](build-status.md).
 
+**Current priority: measured scan detail and resolution.** Complete the capture,
+fusion-capacity and reference comparisons in [scan quality](scan-quality.md)
+before adding further workspace features. The existing Detail preset alone does
+not establish adequate quality.
+
 The existing path is capture → open → align → clean up → mesh → export.
 Keep these tools in the saved workspace, working on the currently opened session,
 with processing on the host so a paired phone can use the same tools.
